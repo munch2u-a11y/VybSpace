@@ -1,0 +1,9 @@
+{
+  "name": "vybspace",
+  "private": true,
+  "description": "Visual Linux workspace for local Python agents",
+  "type": "module",
+  "scripts": {
+    "start": "python3 -B garage/server.py"
+  }
+}

@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+root=$(dirname "$(readlink -f "$0")")
+if [ "${1:-}" = "--browser" ]; then
+    shift
+    exec python3 -B "$root/garage/server.py" "$@"
+fi
+exec /usr/bin/python3 -B "$root/garage/desktop.py" "$@"

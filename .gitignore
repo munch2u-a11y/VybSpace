@@ -1,7 +1,14 @@
+# Local agents, recordings, component library and drafts
+/agents/
+/data/
+.vybspace/
+.env
+.env.*
+*.sqlite*
+*.db*
+*.log
+.venv/
+venv/
 __pycache__/
 *.py[cod]
-data/
-vybport-bench/
-
-# Reference art kept outside the repo
-images/Gemini_Generated_Image_*
+node_modules/

@@ -1,0 +1,394 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VybSpace · Agent Garage</title>
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/board.js"></script>
+</head>
+<body>
+<header>
+  <div class="brand"><svg width="31" height="29" viewBox="0 0 36 32" fill="none"><path d="M2 4h8l8 15 8-15h8L20 29h-4Z" fill="#61efd0"/><path d="M14 4h8l-4 8Z" fill="#88a2ff"/></svg>VybSpace</div>
+  <span class="divider"></span><button id="workspace" title="Switch agents"><span data-i="folder"></span><strong id="project"></strong><span id="root"></span> ▾</button><button id="newAgent">+ New agent</button>
+  <button id="history">Recordings</button><button id="clone">Test clone</button>
+  <div class="spacer"></div><button hidden id="live">Back to live</button><span id="sync">Indexing…</span>
+  <button id="tutorialButton" aria-expanded="false" aria-controls="walkthrough">Tutorial</button>
+  <button id="rescan" title="Scan for changes" aria-label="Rescan" data-i="refresh"></button>
+</header>
+<section id="walkthrough" aria-label="VybSpace tutorial" hidden>
+  <div class="guideTopic">
+    <label for="guideStep">TUTORIAL <span id="guideCount"></span></label>
+    <select id="guideStep" aria-label="Tutorial chapter"></select>
+  </div>
+  <div id="guideCopy" aria-live="polite"><p></p></div>
+  <div class="guideNav">
+    <button id="guideBack">Back</button><button class="primary" id="guideNext">Skip</button>
+    <button id="guideIndex">Button guide</button><button id="endGuide" aria-label="Close tutorial" title="Close tutorial">×</button>
+  </div>
+</section>
+<main>
+  <section id="work">
+    <nav id="views"></nav>
+    <div id="canvas">
+      <form id="entry">
+        <span data-i="pulse"></span><textarea aria-label="Agent prompt" id="prompt" rows="1" placeholder="Send a prompt to your agent…"></textarea>
+        <button type="button" hidden id="pause">Pause</button>
+        <button class="primary" id="initiate">Send</button>
+      </form>
+      <svg id="inputWire" aria-hidden="true"><g><path class="wire"/></g></svg>
+      <section id="journey" hidden>
+        <div id="walk"><button id="backSystem">‹ Overview</button><strong id="routeName">Turn</strong><div class="spacer"></div><button id="previous" aria-label="Previous step">‹</button><button id="follow">Play steps</button><button id="next" aria-label="Next step">›</button><span id="progress"></span></div>
+        <div id="sequence"></div><div id="inside" hidden></div>
+      </section>
+      <div id="plane"><div id="gridFloor"></div><svg id="wires"></svg><div id="nodes"></div></div>
+      <div id="warning" hidden></div>
+      <section id="meterBar" aria-label="Board display">
+        <div id="lenses" aria-label="Board activity">
+          <button aria-pressed="true" aria-label="Visits" title="Brighter paths were used more often" data-metric="count" data-i="pulse"></button>
+          <button aria-pressed="false" aria-label="Elapsed time" title="Brighter paths took more time, including child calls" data-metric="time" data-i="clock"></button>
+        </div>
+        <div id="legend"></div>
+      </section>
+      <div id="transport" hidden>
+        <button id="prevEvent" aria-label="Previous event">‹</button>
+        <button id="playEvent" title="Play observed events in order">▶ Play</button>
+        <button id="nextEvent" aria-label="Next event">›</button>
+        <input id="scrub" type="range" min="0" value="0" aria-label="Position in turn">
+        <span id="timecode"></span><button id="signal" title="Open the active component"></button>
+        <button id="catchUp" title="Follow the latest event">Live</button>
+      </div>
+      <div id="orbitTools" aria-label="3D view controls">
+        <button id="orbitLeft" title="Rotate left" aria-label="Rotate left">↶</button>
+        <span>3D</span>
+        <button id="orbitRight" title="Rotate right" aria-label="Rotate right">↷</button>
+        <button id="orbitClear" hidden>Show all</button>
+      </div>
+      <div id="orbitHint"></div>
+      <div id="gridTools" aria-label="Design grid">
+        <button id="tilt" title="Toggle between the flat and angled grid">3D grid</button>
+        <input id="gridAngle" type="range" min="-18" max="18" value="10" aria-label="Turn grid">
+        <button id="snap" title="Align cards to the grid and nearby steps. Hold Alt to move freely.">Snap on</button>
+      </div>
+      <div id="zoom"><button id="minus" aria-label="Zoom out">−</button><span id="scale"></span><button id="plus" aria-label="Zoom in">+</button><button id="fit" title="Fit to canvas" aria-label="Fit to canvas" data-i="fit"></button></div>
+    </div>
+    <aside aria-label="Board tools">
+      <div id="toolStrip">
+        <div class="bar" id="sideTabs">
+          <button id="inspectSummary" data-tab="details" title="Inspect selection"></button>
+          <button data-tab="details">Inspect</button><button data-tab="code">Code</button><button data-tab="files">Files</button>
+          <button id="jumpSystem" hidden>Open inside ›</button>
+          <div class="spacer"></div>
+          <button id="openShelf" disabled>Components</button>
+          <button id="startDesign" disabled data-i="branch">Design</button>
+        </div>
+        <div id="buildTabs" class="bar" hidden>
+          <button id="editTab">Design</button><button id="shelfTab">My components</button>
+          <div id="quickBuild" aria-label="Add to design"></div>
+          <button id="connect" data-i="branch">Connect</button>
+          <div class="spacer"></div>
+          <button id="exit" hidden>Close</button>
+        </div>
+      </div>
+      <section id="shelf" hidden>
+        <div id="libraryTools">
+          <button class="primary" id="newSystem">+ Build a system</button>
+          <select id="partGroup" aria-label="Component category">
+            <option value="all">All components</option><option value="saved">Saved by me</option>
+            <option value="quick">Quick add</option><option value="hooks">Hooks &amp; retrieval</option><option value="other">More operations</option>
+          </select>
+          <input type="search" id="findComponent" aria-label="Find a component" placeholder="Find a component…">
+          <button id="integrations">Integrations</button>
+          <div id="shelfPages">
+            <button id="earlierParts" aria-label="Previous components">‹</button>
+            <span id="partPage" aria-live="polite"></span>
+            <button id="laterParts" aria-label="Next components">›</button>
+          </div>
+        </div>
+        <div id="myParts" aria-label="Drag onto a card, a wire or the grid"></div>
+      </section>
+      <section id="designer" hidden>
+        <div id="designFiles">
+          <select id="versions" aria-label="Saved designs"></select>
+          <button id="draftMenu" data-sheet="draftOptions">Draft options</button>
+          <button id="newFlow">+ New blueprint</button>
+          <button id="arrange" title="Align the steps in this board">Arrange</button>
+          <button id="showLinks" data-sheet="connectionList">Wires</button>
+          <div id="checks"></div>
+          <div class="spacer"></div>
+          <div id="componentTools"></div>
+          <button id="review" class="primary">Review blueprint</button>
+        </div>
+        <div id="designStep">
+          <div id="designPath"></div>
+          <div id="draftActions"></div>
+          <button id="stepMore" data-sheet="partOptions">Details</button>
+          <div class="spacer"></div>
+          <button id="saved" class="small" aria-live="polite" disabled></button>
+        </div>
+      </section>
+    </aside>
+  </section>
+  <div id="chatResize" role="separator" aria-orientation="vertical" title="Drag to resize the coding agent"></div>
+    <section id="terminal">
+      <div class="bar">
+        <button data-mode="pulse"><span data-i="pulse"></span>Output</button>
+        <button data-mode="codex"><span data-i="terminal"></span>Builder</button>
+        <button data-mode="trace" title="Calls and skill reads only. Run path includes decisions, values, returns and errors."><span data-i="list"></span>Trace <span id="count">0</span></button>
+        <button id="contextButton" title="Inspect recorded model requests">Model context<span id="contextCount"></span></button>
+      </div>
+      <div class="row" id="agentControls">
+        <select id="builder" title="Choose a builder for this workspace" aria-label="Builder"><option value="finch">Finch</option></select>
+        <button id="builderInfo" aria-label="Builder settings" title="Builder settings">ⓘ</button>
+        <div class="spacer"></div><span id="status"></span>
+        <button id="expand" data-i="expand" title="Expand or restore the coding agent" aria-label="Resize coding agent"></button>
+      </div>
+      <div id="logs"><div id="pulse"></div><div id="codex" hidden></div><div id="trace" hidden></div></div>
+      <div id="builderContext">
+        <div id="attachment" hidden></div>
+        <small id="modelDisclaimer">Results may vary by AI model.</small>
+      </div>
+      <div id="composer">
+        <button id="plan" title="Toggle Plan mode · read-only" aria-pressed="false">/plan</button>
+        <textarea id="message" rows="1" aria-label="Message"></textarea>
+        <button id="send"></button>
+      </div>
+    </section>
+</main>
+<dialog id="inspectWindow" aria-label="Workspace inspector">
+  <div class="bar">
+    <button data-tab="details">Inspect</button><button data-tab="code">Code</button><button data-tab="files">Files</button>
+    <div class="spacer"></div><button data-dismiss>Close</button>
+  </div>
+  <section id="inspector"></section>
+</dialog>
+<dialog class="toolSheet" id="draftOptions">
+  <div class="row"><h2>Draft options</h2><div class="spacer"></div><button data-dismiss>Done</button></div>
+  <label for="designName">Design name</label>
+  <div class="row"><input id="designName" aria-label="Design name"><button id="fork">Duplicate</button></div>
+  <div class="row"><button id="blank">New blank</button><button id="loadDesign">Open</button><button id="downloadDesign">Export</button><input type="file" id="importDesign" accept=".json" hidden></div>
+  <label id="localPolicy"><input type="checkbox" id="localOnly"> Local only · no external accounts or sending</label>
+  <h3>Local records</h3>
+  <div id="tables"></div><button id="defineRecord">+ Record type</button>
+  <h3>Source symbols &amp; templates</h3>
+  <div class="row"><input id="part" list="parts" placeholder="Search workspace symbols" aria-label="Component"><datalist id="parts"></datalist><button id="addPart">+ Add</button></div>
+  <button id="notesDesign">+ Markdown Q&amp;A design</button>
+</dialog>
+<dialog class="toolSheet" id="partOptions">
+  <div class="row"><h2 id="partTitle">Step details</h2><div class="spacer"></div><button data-dismiss>Done</button></div>
+  <div id="partInfo"></div><div id="selection"></div>
+</dialog>
+<dialog class="toolSheet" id="connectionList">
+  <div class="row"><h2>Proposed connections</h2><div class="spacer"></div><button data-dismiss>Close</button></div>
+  <p>Choose a wire to edit its direction, fields or timing.</p><div id="changes"></div>
+</dialog>
+<dialog class="toolSheet" id="checkList">
+  <div class="row"><h2>Design checks</h2><div class="spacer"></div><button data-dismiss>Close</button></div>
+  <div id="issues"></div>
+</dialog>
+<dialog id="editText">
+  <form><h2 id="textName"></h2>
+    <p id="textHint"></p>
+    <textarea id="plainText" aria-label="Instruction text" spellcheck="true"></textarea>
+    <p id="editError" role="alert"></p>
+    <div class="row"><button id="cancelEdit" type="button">Cancel</button><div class="spacer"></div><button class="primary" id="saveText">Save to workspace</button></div>
+  </form>
+</dialog>
+<dialog id="scope">
+  <div class="row"><button id="upCall">↑ Caller</button><h2 id="callName"></h2><div class="spacer"></div><button id="closeScope">Close</button></div>
+  <div class="row"><input type="search" id="match" class="filter" placeholder="Find a variable or operation…" aria-label="Find in call"><select id="opKind" aria-label="Show operations"><option value="">All operations</option><option value="decision">Decisions</option><option value="formula">Formulas</option><option value="collection">Collection changes</option><option value="call">Child calls</option></select></div>
+  <div id="microscope"><div id="rail"></div><div id="evidence"></div></div>
+</dialog>
+<dialog id="modelContext" aria-labelledby="contextTitle">
+  <div class="row"><h2 id="contextTitle">Model context</h2><div class="spacer"></div><button id="contextClose">Close</button></div>
+  <p id="contextNotice">Exact request body at the HTTP client. The server may apply a chat template or shorten the input. Final model tokens are unavailable.</p>
+  <div class="row" id="contextTools">
+    <select aria-label="Recorded model call" id="contextSelect"></select>
+    <button id="contextRaw" aria-pressed="false">Raw JSON</button><button id="contextCopy">Copy JSON</button>
+  </div>
+  <div id="contextBody"></div>
+  <label><input type="checkbox" autocomplete="off" id="captureNext"> Record model requests and detailed values for the next pulse</label>
+  <small>Stored locally with the recording. May include private messages, files and credentials. Delete the recording to remove it from history.</small>
+</dialog>
+<dialog id="archive">
+  <div class="row"><h2>Pulse recordings</h2><div class="spacer"></div><button id="doneHistory">Close</button></div>
+  <p>Prompts, output, diagnostic logs and execution details stay on this machine. A rerun uses current files and state. Tools can have real effects.</p>
+  <label><input type="checkbox" autocomplete="off" id="values"> Record model requests and detailed values for the next pulse</label>
+  <p>Detailed values can include private data and credentials. Use only in a trusted workspace.</p>
+  <section id="runs"></section>
+</dialog>
+<dialog id="cloneForm"><form>
+  <h2>New test workspace</h2>
+  <p>Copy Python source, SKILL.md, SKILLS.md and requirements.txt. Other files, history and local databases stay behind. The interpreter and external services are shared. Tools can still change real files.</p>
+  <input required id="cloneName" aria-label="Test workspace name">
+  <p id="cloneError"></p>
+  <div class="row"><button type="button" id="noClone">Cancel</button><button class="primary">Create and open</button></div>
+</form></dialog>
+<dialog id="finder">
+  <div><span data-i="search"></span><input id="query" placeholder="Search functions, tools, skills and files…" autocomplete="off" aria-label="Search workspace"><button id="close">Esc</button></div>
+  <section id="results"></section>
+</dialog>
+<dialog id="builderSettings">
+  <div class="row"><h2>Builder settings</h2><div class="spacer"></div><button id="closeBuilder">Close</button></div>
+  <h3>Builder</h3><strong id="chosenBuilder"></strong><p id="builderHint"></p>
+  <h3>Target workspace</h3><p id="targetRoot"></p>
+  <p>Send attaches the board description and your message. Choose trusted builders only. Editing can run commands and change files. Providers may receive source and tool results.</p>
+  <p>Use /plan to inspect without editing. Each builder has its own conversation in this tab.</p>
+  <button id="resetChat" class="focus">New builder chat</button>
+  <h3>Learn with Finch</h3>
+  <p>Open the tutorial to see how Finch uses its coding skill, asks the model for a tool and checks the result. The top prompt is a read-only demonstration. Use Builder to work on the selected project.</p>
+  <button id="openTutorial" class="primary">Open Finch</button>
+  <details><summary>Connect another builder</summary>
+    <p>Agents created with New agent appear under My agents. For another command-line agent, start VybSpace with an extra argument like this one.</p>
+    <pre>npm start -- --builder "My agent=my-agent --print"</pre>
+    <p>Use {prompt} in the arguments for a command that expects the prompt as an argument. Otherwise it receives standard input.</p>
+  </details>
+</dialog>
+<dialog id="projects">
+  <div class="row"><h2>Local agents</h2><div class="spacer"></div><button id="cancelProject">Close</button></div>
+  <div class="choices" id="projectList"></div>
+  <form id="createForm">
+    <h3>Create a local agent</h3>
+    <p>Start with a single-turn Ollama agent. Its Python file lives in a separate workspace. Add memory, skills or tools through Design and your builder.</p>
+    <label>Agent name<input id="agentName" required placeholder="Research assistant" autocomplete="off"></label>
+    <label>Local model<select id="agentModel" required></select></label>
+    <label>Instructions<textarea id="agentRole" rows="3" required placeholder="What should this agent do?"></textarea></label>
+    <p id="destination"></p>
+    <p id="projectError" role="alert"></p>
+    <button class="primary" id="createAgent">Create and open</button>
+  </form>
+</dialog>
+<dialog id="libraries">
+  <div class="row"><h2>Packages &amp; integrations</h2><div class="spacer"></div><button id="closeLibrary">Close</button></div>
+  <p>Choose a component for your draft. Nothing is installed or run when you add it.</p>
+  <h3 id="habitusTitle">Habitus</h3>
+  <p id="libraryLocation"></p><div class="choices" id="libraryChoices"></div>
+  <h3>n8n</h3>
+  <p id="n8nStatus"></p>
+  <div class="choices"><button id="n8nPart">Add n8n connector</button><button id="workflow">Open workflow as a new design</button></div>
+  <input type="file" accept=".json,application/json" id="workflowFile" hidden>
+  <p id="workflowInfo">Only names, types, positions and connections are used. No credentials or node parameters are imported. This does not execute the workflow.</p>
+  <h3>Python requirements</h3><p>Versions detected in the selected environment’s package metadata. Import and service health are unverified.</p>
+  <div class="choices" id="packages"></div>
+</dialog>
+<dialog id="names">
+  <form id="renameForm">
+    <h2>Component name</h2>
+    <p id="nameHint"></p>
+    <input id="customName" required aria-label="Display name">
+    <div id="suggestions"></div>
+    <div class="row"><button type="button" id="restore">Use default</button><div class="spacer"></div><button type="button" id="cancelName">Cancel</button><button class="primary">Save name</button></div>
+  </form>
+</dialog>
+<dialog class="workbench" id="saveComponent"><form id="publishForm">
+  <h2>Save to My components</h2>
+  <label>Component name<input id="libraryName" required></label>
+  <p>Save an independent copy for all your local agents. Includes design instructions and record definitions. Test values and stored records stay out.</p>
+  <p class="formError" id="shelfError"></p>
+  <div class="row"><button id="cancelPublish" type="button">Cancel</button><div class="spacer"></div><button class="primary" id="publish">Save copy</button></div>
+</form></dialog>
+<dialog class="workbench" id="trySystem"><form id="testForm">
+  <div class="row"><h2 id="testTitle"></h2><div class="spacer"></div><button type="button" id="closeTest">Close</button></div>
+  <p>Run built-in hooks, filters, decisions and returns locally. Open a step below to see its values. Steps that need the built agent stop the test.</p>
+  <div id="testData"></div>
+  <button class="primary" id="runTest">Run test</button>
+  <div id="testTrace"></div><pre id="testResult" aria-live="polite"></pre>
+</form></dialog>
+<dialog id="stepEditor" class="workbench">
+  <form id="stepForm">
+    <div class="row"><h2 id="stepTitle">Add step</h2><div class="spacer"></div><button type="button" id="cancelStep">Cancel</button><button class="primary" id="saveStep">Save step</button></div>
+    <div class="two"><label>Operation<select id="operation"></select></label><label>Name<input id="stepName" required autocomplete="off" placeholder="Name this step"></label></div>
+    <label id="placement">Place in workflow<select id="placeStep"></select></label>
+    <label id="inputNames">Input fields · separate with commas<input id="takes" placeholder="e.g. request, results"></label>
+    <div id="transformRow" class="two">
+      <label>Action<select id="transform"><option value="trim">Trim extra spaces</option><option value="lower">Lowercase text</option><option value="custom">Describe my own</option></select></label>
+      <label>Apply to<select id="transformField"></select></label>
+    </div>
+    <label id="scoreRow">Minimum score to keep<input id="minScore" type="number" step="any"></label>
+    <label id="doLabel"><span>What should happen?</span><textarea id="purpose" rows="3" required placeholder="Describe the work and any exceptions."></textarea></label>
+    <section id="carry"><div class="small" id="carryLabel"></div><div id="stepFields" class="fields"></div></section>
+    <section id="mapInputs"></section>
+    <div class="two" id="storeRow"><label>Local records<select id="stepStore"></select></label><button type="button" id="newStore">+ Record type</button></div>
+    <div id="rule">
+      <div class="two"><label>Check<select id="compare"></select></label><label>Value<select id="leftValue"></select></label></div>
+      <div class="two" id="argument"><label>Compare with<input id="rightValue" placeholder="A value or field" list="compareOptions"><datalist id="compareOptions"></datalist></label></div>
+      <div id="interval"><div class="two"><label>Requested end<select id="rangeEnd"></select></label><label>Saved start<select id="savedStart"></select></label></div><label>Saved end<select id="savedEnd"></select></label></div>
+    </div>
+    <div id="mapping"></div>
+    <label id="giveLabel">Pass on · separate fields with commas<input id="gives" placeholder="e.g. title, start, end" autocomplete="off"></label>
+    <p class="formError" role="alert"></p>
+  </form>
+</dialog>
+<dialog id="recordEditor" class="workbench"><form id="recordForm">
+  <div class="row"><h2>Local records</h2><div class="spacer"></div><button type="button" id="cancelStore">Cancel</button><button class="primary">Save fields</button></div>
+  <div class="two"><label>Record name<input id="recordName" required placeholder="e.g. Notes"></label><label>Keep in<select id="recordFormat"><option>SQLite</option><option>JSON</option><option>Markdown</option></select></label></div>
+  <div id="columns"></div>
+  <button type="button" id="newField">+ Field</button>
+  <p class="formError" role="alert"></p>
+</form></dialog>
+<dialog id="wireDialog">
+  <form id="wireForm">
+    <h2>Connection</h2>
+    <label>From<select id="from" required></select></label>
+    <button id="reverse" type="button">⇅ Reverse direction</button>
+    <label>To<select id="to" required></select></label>
+    <label>Method<input id="method" list="methods" placeholder="e.g. TF-IDF" required></label>
+    <datalist id="methods"><option>TF-IDF</option><option>BM25</option><option>Embeddings</option><option>Rerank</option><option>Tool call</option><option>Delegate</option><option>Cosine similarity</option><option>Keyword match</option><option>Hybrid search</option><option>Vector search</option><option>Retrieve</option><option>Read</option><option>Write</option><option>Filter</option><option>Summarize</option><option>Validate</option><option>Return result</option></datalist>
+    <label id="onAnswer" hidden>Follow this answer<select id="branch"><option value="">Either</option><option value="yes">Yes</option><option value="no">No</option></select></label>
+    <label>Execution<select id="timing"><option value="then">Continue after source finishes</option><option value="parallel">Run alongside other outgoing branches</option><option value="fallback">Only if the source returns no result</option></select></label>
+    <label>Condition<input id="condition" placeholder="e.g. score ≥ 0.48 and fits the budget"></label>
+    <div id="wireFields" class="fields"></div>
+    <label>Notes<textarea id="note" rows="2" placeholder="What should pass between them?"></textarea></label>
+    <div class="row"><button type="button" id="removeLink">Remove</button><div class="spacer"></div><button type="button" id="cancelLink">Cancel</button><button class="primary">Save link</button></div>
+  </form>
+</dialog>
+<dialog id="brief"><h2>Board context</h2><p>Your selected builder receives this text with your message. The text updates as the board changes.</p><pre id="briefText"></pre><div class="row"><button id="copy">Copy text</button><div class="spacer"></div><button id="done">Back to chat</button><button id="implement" class="primary" hidden>Prepare build</button></div></dialog>
+<dialog id="buttonGuide" aria-labelledby="guideTitle">
+  <div class="row"><h2 id="guideTitle">Button guide</h2><div class="spacer"></div><button id="closeGuideIndex">Close</button></div>
+  <input id="findControl" type="search" aria-label="Find a button or task" placeholder="Find a button or task, like snap, memory or replay…">
+  <p id="guideEmpty" hidden>No match. Try a button name or a shorter word.</p>
+  <div id="buttonTopics">
+    <section><h3>Top bar · Workspaces</h3>
+      <p><b>Agent name / + New agent</b> Switch folders or create a local agent with a name, Ollama model and instructions.</p>
+      <p><b>Test clone</b> Copy Python and skill files and requirements to a new workspace. Databases stay behind. Tools and external services can still affect real files.</p>
+      <p><b>Recordings / Back to live</b> Open a saved pulse, compare runs or return to current code. A rerun uses current files and data.</p>
+      <p><b>Watching files / Rescan ↻</b> Watch for source changes or refresh the map immediately.</p>
+    </section>
+    <section><h3>Above the board · Navigation</h3>
+      <p><b>Overview / path names</b> Return to the main board or a parent system. Hover for a full name and click a card to inspect it.</p>
+      <p><b>Views</b> Choose a map. Available views depend on the agent, including memory retrieval, skill selection, subagents, prompts and connections.</p>
+      <p><b>Full view · 3D</b> Drag to rotate, Shift-drag to pan. Select a card to isolate its paths. The turn arrows rotate and <b>Show all</b> clears the selection.</p>
+      <p><b>Search /</b> Find a function, skill, tool or file. Press the slash key outside a text field to open search.</p>
+      <p><b>Run path / Play steps</b> See every recorded trace event in order. Click one for its details. Bright paths show observations and dim paths show source possibilities. A draft is a plan. Missing instrumentation and model internals are outside the trace.</p>
+      <p><b>Visits / Elapsed time</b> Change whether brightness reflects how often a path ran or how long it took. Use the timeline to replay, pause or step. <b>Live</b> catches up.</p>
+      <p><b>− / + / Fit</b> Zoom out, zoom in or frame the board. You can also scroll to zoom and drag empty space to pan.</p>
+    </section>
+    <section><h3>Bottom tools · Inspect and design</h3>
+      <p><b>Inspect / Code / Files</b> Read a part’s purpose, check its implementation or browse workspace files. Each opens a larger view above the board. <b>Save to workspace</b> writes edited instructions to disk.</p>
+      <p><b>Design / Close</b> Open a visual draft or return to the agent. Drafts save in the workspace. Check the save status before switching.</p>
+      <p><b>Saved designs / Duplicate</b> Pick a draft from the dropdown. Open <b>Draft options</b> to rename, duplicate, open or export a design, manage records and add source symbols.</p>
+      <p><b>New blank / + New blueprint</b> Start an empty sketch or a connected workflow with a prompt input. <b>Open / Export</b> read and write design files.</p>
+      <p><b>+ Step / + Next step</b> Choose the job, placement, inputs and outputs. Drag Step, Decision, System, Hook, RAG filter or Return from the bottom toolbar straight onto the board. A decision uses <b>+ Yes</b> and <b>+ No</b> for its two outcomes. Select a step to edit it. Use <b>Details</b> to see its fields or remove it.</p>
+      <p><b>Connect / Wires</b> Link cards or drag between their dots. Click a gold wire to edit fields, method, timing or conditions, reverse it or remove it. Source lines are references.</p>
+      <p><b>3D grid / Snap on / Free move</b> Tilt the board, turn it with the slider or toggle alignment. Hold Alt while dragging to bypass snapping. <b>Arrange</b> realigns this board.</p>
+      <p><b>Open inside / Main board</b> Enter a system, then use the path in Design to return to a parent level.</p>
+      <p><b>Local only / Local records</b> Request a local build or define record formats, fields and storage. <b>Source symbols &amp; templates</b> adds existing code references or a Markdown Q&amp;A design.</p>
+    </section>
+    <section><h3>Bottom tools · My components</h3>
+      <p><b>Components / My components</b> Search your library, pick a category or use the arrows to page through parts. Drag parts onto cards, gold wires or empty space. <b>Build a system</b> starts a reusable draft with named inputs.</p>
+      <p><b>Pre-hook / Post-hook / RAG filter</b> Change data before or after a step, or keep retrieval results that meet a minimum score. A <b>Formula</b> describes a custom calculation for the builder.</p>
+      <p><b>Return fields / Respond</b> Pass data back from a system or end an agent path with a reply.</p>
+      <p><b>Test system / Run test</b> Check built-in operations with sample values. Expand a result and choose <b>Show on board</b> to locate that step.</p>
+      <p><b>Save system / Save step to My components</b> Save a copy for all local agents. The × beside a saved item removes the library copy and leaves placed copies intact.</p>
+      <p><b>Integrations</b> Inspect detected dependencies, add a connector or open an n8n workflow as a design. Importing a workflow does not run it.</p>
+    </section>
+    <section><h3>Right panel · Run and build</h3>
+      <p><b>Top prompt / Send / Pulse</b> Run the current agent. Pause, resume or stop a running pulse. <b>Output</b> shows its reply and logs.</p>
+      <p><b>Trace / Model context</b> Inspect recorded calls and available model requests. Detailed capture for the next run may store private information locally.</p>
+      <p><b>Builder / ⓘ</b> Choose the coding agent in the dropdown. Open settings to check its target, start a new chat or explore Finch. Drag the divider or use the expand button to resize.</p>
+      <p><b>Review blueprint / Copy text / Back to chat</b> Check the architecture instructions attached to your message. Resolve any checks before <b>Prepare build</b> fills in the draft.</p>
+      <p><b>/plan / Send</b> Ask for a read-only plan or send a request to the selected builder. A build can edit files and run commands. Verify changes with a real pulse.</p>
+    </section>
+  </div>
+</dialog>
+</body>
+</html>

@@ -1,0 +1,76 @@
+#!/usr/bin/python3
+"""Register this writable copy of VybSpace in the user's Linux app menu."""
+import argparse
+import os
+from pathlib import Path
+import shutil
+import sys
+
+ROOT = Path(__file__).resolve().parent
+DATA = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+APP = "io.vybspace.Garage"
+ENTRY = DATA / "applications" / (APP + ".desktop")
+ICON = DATA / "icons/hicolor/scalable/apps" / (APP + ".svg")
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--model", help="Ollama model for Finch when started from the app menu")
+parser.add_argument("--port", type=int, help="Use another loopback port for the menu launcher")
+parser.add_argument("--remove", action="store_true", help="Remove the menu entry and icon only")
+args = parser.parse_args()
+if os.geteuid() == 0:
+    sys.exit("Run setup as your desktop user, without sudo.")
+if args.remove:
+    ENTRY.unlink(missing_ok=True)
+    ICON.unlink(missing_ok=True)
+    sys.exit(0)
+if sys.version_info < (3, 11):
+    sys.exit("VybSpace needs Python 3.11 or later.")
+try:
+    import gi
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("WebKit2", "4.1")
+    from gi.repository import Gtk, WebKit2
+except (ImportError, ValueError) as error:
+    sys.exit(f"{error}\nOn Ubuntu 24.04, run the following command and retry setup.\n"
+             "sudo apt install python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 bubblewrap")
+if not os.access(ROOT, os.W_OK):
+    sys.exit("Extract VybSpace into a writable folder under your home directory.")
+
+
+def quoted(value):
+    # Desktop files use both key-file escapes and Exec argument quoting.
+    if any(ch in value for ch in "\n\r\t"):
+        sys.exit("The app path and model must be single-line values.")
+    for ch in ('\\', '"', '`', '$'):
+        value = value.replace(ch, '\\' + ch)
+    return '"' + value.replace('\\', '\\\\').replace('%', '%%') + '"'
+
+
+launcher = ROOT / "vybspace"
+command = quoted(str(launcher))
+if args.port is not None:
+    if not 1 <= args.port <= 65535:
+        parser.error("Choose a port from 1 to 65535.")
+    command += f" --port {args.port}"
+if args.model:
+    command = "/usr/bin/env " + quoted("VYB_MODEL=" + args.model) + " " + command
+launcher.chmod(launcher.stat().st_mode | 0o100)
+ICON.parent.mkdir(parents=True, exist_ok=True)
+ENTRY.parent.mkdir(parents=True, exist_ok=True)
+shutil.copyfile(ROOT / "garage" / ICON.name, ICON)
+ENTRY.write_text(f"""[Desktop Entry]
+Type=Application
+Name=VybSpace
+Comment=Build, trace and maintain local agents
+Exec={command}
+Icon={APP}
+StartupWMClass={APP}
+Terminal=false
+Categories=Development;IDE;
+Keywords=Agent;AI;Finch;Garage;
+""", encoding="utf-8")
+print(f"Open VybSpace in Applications or run ./vybspace. Keep this folder in place.\n{ROOT}")
+if not shutil.which("bwrap"):
+    print("Install bubblewrap to enable workspace builders.")
+if not shutil.which("ollama"):
+    print("Finch needs a running local Ollama service. See README.md for model setup.")
