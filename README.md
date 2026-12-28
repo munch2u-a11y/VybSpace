@@ -2,7 +2,7 @@
 
 **Build, run and inspect local Python agents on Linux.** Open an agent where it already lives, send a prompt and follow the calls, decisions and tool results VybSpace recorded. Sketch an upgrade on the board and give your coding agent a written description of the change.
 
-[Download the app](https://github.com/munch2u-a11y/VybPort/archive/refs/heads/main.zip) · [Setup](#setup) · [First run](#first-run) · [Bring your own agent](#bring-your-own-agent) · [Builder guide](docs/builders.md)
+[Download the app](https://github.com/munch2u-a11y/VybSpace/archive/refs/heads/main.zip) · [Setup](#setup) · [First run](#first-run) · [Bring your own agent](#bring-your-own-agent) · [Builder guide](docs/builders.md)
 
 ![Finch running in VybSpace. The work loop visits the local model twice and follows both outcomes of the next-move decision.](docs/finch.png)
 
@@ -12,11 +12,11 @@
 
 VybSpace runs from its own writable folder. This release targets Linux with Python 3.11 or newer. The desktop instructions below use Ubuntu 24.04. No pip packages, Node installation or frontend build are required for VybSpace itself.
 
-1. Extract the [ZIP](https://github.com/munch2u-a11y/VybPort/archive/refs/heads/main.zip) into a folder you want to keep. Open a terminal there. If you prefer Git, use the following commands instead.
+1. Extract the [ZIP](https://github.com/munch2u-a11y/VybSpace/archive/refs/heads/main.zip) into a folder you want to keep. Open a terminal there. If you prefer Git, use the following commands instead.
 
    ```sh
-   git clone https://github.com/munch2u-a11y/VybPort.git VybSpace
-   cd VybSpace
+   git clone https://github.com/munch2u-a11y/VybSpace.git "$HOME/VybSpace"
+   cd "$HOME/VybSpace"
    ```
 
 2. Install the desktop libraries and the sandbox used by local builders.
@@ -63,10 +63,10 @@ An agent can catch an exception and still finish. **Finished after error** flags
 
 ## Bring your own agent
 
-Quit any running desktop instance first. Open a trusted Python project in place. Install the project's own dependencies in its environment.
+Quit any running desktop instance first. Open a trusted Python project in place. Install the project's own dependencies in its environment. In the example below, `$HOME` expands to your own home folder. Replace `projects/my-agent` with your project's location.
 
 ```sh
-./vybspace /absolute/path/to/project --entry main.py
+./vybspace "$HOME/projects/my-agent" --entry main.py
 ```
 
 The default entry is `app.py` or `main.py`. VybSpace looks for `.venv/bin/python` or `venv/bin/python` in the project. Use `--python /path/to/python` to override it. A prompt normally arrives as one argument. For a named argument, append `--arg=--message --arg='{prompt}'`. Custom arguments without the placeholder send the prompt through standard input. See `./vybspace --browser --help` for the other flags.
@@ -91,6 +91,6 @@ Back up those folders before moving or updating the app. For a Git installation,
 
 ## Project history
 
-VybSpace now lives at the original VybPort repository address. The [earlier social prototype](https://github.com/munch2u-a11y/VybPort/tree/1bd6489db2a3b5f7a55b3c11801ced973a18dd9e) remains in Git history. Keep a separate copy if you need its data.
+This repository was previously called VybPort. The [earlier social prototype](https://github.com/munch2u-a11y/VybSpace/tree/1bd6489db2a3b5f7a55b3c11801ced973a18dd9e) remains in Git history. Keep a separate copy if you need its data.
 
 [Apache License 2.0](LICENSE)
