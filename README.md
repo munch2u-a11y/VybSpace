@@ -2,11 +2,20 @@
 
 **Build, run and inspect local Python agents on Linux.** Open an agent where it already lives, send a prompt and follow the calls, decisions and tool results VybSpace recorded. Sketch an upgrade on the board and give your coding agent a written description of the change.
 
-[Download the app](https://github.com/munch2u-a11y/VybSpace/archive/refs/heads/main.zip) · [Setup](#setup) · [First run](#first-run) · [Bring your own agent](#bring-your-own-agent) · [Builder guide](docs/builders.md)
+[Download the app](https://github.com/munch2u-a11y/VybSpace/archive/refs/heads/main.zip) · [Screenshots](#screenshots) · [Setup](#setup) · [First run](#first-run) · [Bring your own agent](#bring-your-own-agent) · [Builder guide](docs/builders.md)
 
 ![Finch running in VybSpace. The work loop visits the local model twice and follows both outcomes of the next-move decision.](docs/finch.png)
 
 *Finch used a file-listing tool, returned to the model and answered. The board groups repeated visits. Run path shows the individual events.*
+
+## Screenshots
+
+Select a screenshot to open it at full size.
+
+| 3D architecture | Recorded run | Visual designer |
+| --- | --- | --- |
+| [![Finch’s 3D map with visit counts on the model, tools and skill file](docs/finch-3d.png)](docs/finch-3d.png) | [![Run path paused at Next move with the call trace alongside it](docs/run-path.png)](docs/run-path.png) | [![Draft Markdown Q&A workflow with a BM25 ranking step, two branches and the component library](docs/markdown-blueprint.png)](docs/markdown-blueprint.png) |
+| Finch visited the local model twice while answering a question about its coding skill. | In the same run, **Next move** led to **Use a tool**. The trace shows the read of `SKILL.md`. | This draft ranks notes with BM25, then branches to a cited answer or a request for a relevant note. |
 
 ## Setup
 
