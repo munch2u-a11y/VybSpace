@@ -3,6 +3,7 @@ import json
 import os
 import subprocess
 import sys
+from builders import reader_args
 
 
 def emit(kind,**fields):
@@ -65,7 +66,7 @@ def plan():
         pass
 
 
-rpc=subprocess.Popen(['codex','app-server','--listen','stdio://'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
+rpc=subprocess.Popen(['codex',*reader_args(os.environ.get('VYB_BLUEPRINT')),'app-server','--listen','stdio://'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
 try:
     plan()
 except Exception as exc:

@@ -32,6 +32,7 @@
     <div id="canvas">
       <form id="entry">
         <span data-i="pulse"></span><textarea aria-label="Agent prompt" id="prompt" rows="1" placeholder="Send a prompt to your agent…"></textarea>
+        <button type="button" hidden id="agentSettings">Settings</button>
         <button type="button" hidden id="pause">Pause</button>
         <button class="primary" id="initiate">Send</button>
       </form>
@@ -133,9 +134,26 @@
       <div class="bar">
         <button data-mode="pulse"><span data-i="pulse"></span>Output</button>
         <button data-mode="codex"><span data-i="terminal"></span>Builder</button>
+        <button data-mode="palette" id="paletteTab" title="Open Design and drag boxes or wires onto your draft" aria-controls="palette" disabled>Palette</button>
         <button data-mode="trace" title="Calls and skill reads only. Run path includes decisions, values, returns and errors."><span data-i="list"></span>Trace <span id="count">0</span></button>
-        <button id="contextButton" title="Inspect recorded model requests">Model context<span id="contextCount"></span></button>
+        <button id="contextButton" title="Inspect recorded model requests" aria-label="Model context"><span class="contextPrefix">Model </span>Context<span id="contextCount"></span></button>
       </div>
+      <section id="palette" aria-label="Design palette" hidden>
+        <div class="paletteTabs">
+          <button id="stockTab" aria-pressed="true">Parts</button><button id="mineTab" aria-pressed="false">My components</button>
+          <button id="labSystem" title="Build a standalone subsystem in a new draft">+ System</button>
+        </div>
+        <div id="myPalette" hidden></div>
+        <div id="stockPalette">
+        <h3>Boxes</h3>
+        <p>Drag to the grid, a box or a dashed wire. Click to add.</p>
+        <div id="boxChoices" class="swatches"></div>
+        <h3>Wires</h3>
+        <p id="wireHelp" aria-live="polite"></p>
+        <div id="wireChoices" class="swatches"></div>
+        <p class="paletteFoot">Drop on a dashed wire to edit it. Solid lines show source connections. Changes stay in your draft.</p>
+        </div>
+      </section>
       <div class="row" id="agentControls">
         <select id="builder" title="Choose a builder for this workspace" aria-label="Builder"><option value="finch">Finch</option></select>
         <button id="builderInfo" aria-label="Builder settings" title="Builder settings">ⓘ</button>
@@ -229,13 +247,15 @@
 </dialog>
 <dialog id="builderSettings">
   <div class="row"><h2>Builder settings</h2><div class="spacer"></div><button id="closeBuilder">Close</button></div>
-  <h3>Builder</h3><strong id="chosenBuilder"></strong><p id="builderHint"></p>
+  <h3>Use your own coding agent</h3>
+  <p>Open a design, then choose <b>Review blueprint → Connect MCP</b>. Your agent can read the saved design and check the source from its own app.</p>
+  <h3>In-app builder</h3><strong id="chosenBuilder"></strong><p id="builderHint"></p>
   <h3>Target workspace</h3><p id="targetRoot"></p>
   <p>Send attaches the board description and your message. Choose trusted builders only. Editing can run commands and change files. Providers may receive source and tool results.</p>
   <p>Use /plan to inspect without editing. Each builder has its own conversation in this tab.</p>
   <button id="resetChat" class="focus">New builder chat</button>
   <h3>Learn with Finch</h3>
-  <p>Open the tutorial to see how Finch uses its coding skill, asks the model for a tool and checks the result. The top prompt is a read-only demonstration. Use Builder to work on the selected project.</p>
+  <p>Use Tutorial in the top bar to build your own Finch from a Starter. To explore the bundled Finch instead, open it below. Its top prompt uses read-only tools.</p>
   <button id="openTutorial" class="primary">Open Finch</button>
   <details><summary>Connect another builder</summary>
     <p>Agents created with New agent appear under My agents. For another command-line agent, start VybSpace with an extra argument like this one.</p>
@@ -243,18 +263,40 @@
     <p>Use {prompt} in the arguments for a command that expects the prompt as an argument. Otherwise it receives standard input.</p>
   </details>
 </dialog>
-<dialog id="projects">
-  <div class="row"><h2>Local agents</h2><div class="spacer"></div><button id="cancelProject">Close</button></div>
-  <div class="choices" id="projectList"></div>
+<dialog id="projects" class="workbench">
+  <div class="row"><h2 id="projectTitle">New agent</h2><div class="spacer"></div><button id="cancelProject">Close</button></div>
+  <section id="projectChooser">
+    <div class="choices" id="projectList"></div>
+    <button class="primary" id="createFromPicker">+ New agent</button>
+  </section>
   <form id="createForm">
-    <h3>Create a local agent</h3>
-    <p>Start with a single-turn Ollama agent. Its Python file lives in a separate workspace. Add memory, skills or tools through Design and your builder.</p>
-    <label>Agent name<input id="agentName" required placeholder="Research assistant" autocomplete="off"></label>
+    <div id="startModes">
+      <button type="button" id="startBasic" aria-pressed="true"><strong>Starter</strong><small>Ready to run</small></button>
+      <button type="button" id="startCustom" aria-pressed="false"><strong>Custom</strong><small>Design your own flow</small></button>
+    </div>
+    <p id="startInfo"></p>
+    <label>Agent name<input id="agentName" required placeholder="My assistant" autocomplete="off"></label>
     <label>Local model<select id="agentModel" required></select></label>
-    <label>Instructions<textarea id="agentRole" rows="3" required placeholder="What should this agent do?"></textarea></label>
-    <p id="destination"></p>
-    <p id="projectError" role="alert"></p>
+    <label id="customRole" hidden>Instructions<textarea id="agentRole" rows="3" placeholder="What should this agent do?"></textarea></label>
     <button class="primary" id="createAgent">Create and open</button>
+    <small id="destination"></small>
+  </form>
+  <p id="projectError" role="alert"></p>
+</dialog>
+<dialog id="starterSettings" class="workbench">
+  <div class="row"><h2>Agent settings</h2><div class="spacer"></div><button data-dismiss>Close</button></div>
+  <div id="settingsList"></div>
+</dialog>
+<dialog id="slotDialog" class="workbench">
+  <form id="slotForm">
+    <div class="row"><h2 id="slotTitle"></h2><div class="spacer"></div><button type="button" data-dismiss>Cancel</button></div>
+    <p id="slotInfo"></p>
+    <button type="button" id="slotExample"></button>
+    <textarea rows="9" id="slotText" aria-labelledby="slotTitle"></textarea>
+    <select id="slotModel" aria-label="Local model" hidden></select>
+    <div id="slotTools" hidden></div>
+    <div id="slotError" role="alert" class="formError"></div>
+    <div class="row"><button type="button" id="slotInside">Open inside</button><div class="spacer"></div><button id="saveSlot" class="primary">Save to agent</button></div>
   </form>
 </dialog>
 <dialog id="libraries">
@@ -282,16 +324,18 @@
 <dialog class="workbench" id="saveComponent"><form id="publishForm">
   <h2>Save to My components</h2>
   <label>Component name<input id="libraryName" required></label>
-  <p>Save an independent copy for all your local agents. Includes design instructions and record definitions. Test values and stored records stay out.</p>
+  <p>Save an independent copy, including its instructions, reference documents and settings. Test inputs and stored records stay out.</p>
+  <label>Keep this copy<select id="libraryTarget"><option value="saved">My components · all local agents</option><option value="session">Temporary palette · this tab until closed</option></select></label>
   <p class="formError" id="shelfError"></p>
   <div class="row"><button id="cancelPublish" type="button">Cancel</button><div class="spacer"></div><button class="primary" id="publish">Save copy</button></div>
 </form></dialog>
 <dialog class="workbench" id="trySystem"><form id="testForm">
   <div class="row"><h2 id="testTitle"></h2><div class="spacer"></div><button type="button" id="closeTest">Close</button></div>
-  <p>Run built-in hooks, filters, decisions and returns locally. Open a step below to see its values. Steps that need the built agent stop the test.</p>
+  <p id="testGuide"></p>
+  <label id="testAnswerBox" hidden>Source decision<select id="testAnswer"><option value="yes">Yes</option><option value="no">No</option></select></label>
   <div id="testData"></div>
   <button class="primary" id="runTest">Run test</button>
-  <div id="testTrace"></div><pre id="testResult" aria-live="polite"></pre>
+  <div id="testTrace"></div><div id="testResult" aria-live="polite"></div>
 </form></dialog>
 <dialog id="stepEditor" class="workbench">
   <form id="stepForm">
@@ -315,6 +359,9 @@
     </div>
     <div id="mapping"></div>
     <label id="giveLabel">Pass on · separate fields with commas<input id="gives" placeholder="e.g. title, start, end" autocomplete="off"></label>
+    <label>Builder note · this box only<textarea id="boxNote" rows="2" placeholder="What should be different here? What should the builder preserve?"></textarea></label>
+    <section class="tuning" id="stepBehavior"></section>
+    <div class="labButtons" id="stepActions"><button id="testStep" formnovalidate>Test box</button><button id="copyStep" formnovalidate>Save a copy</button></div>
     <p class="formError" role="alert"></p>
   </form>
 </dialog>
@@ -325,7 +372,7 @@
   <button type="button" id="newField">+ Field</button>
   <p class="formError" role="alert"></p>
 </form></dialog>
-<dialog id="wireDialog">
+<dialog id="wireDialog" class="workbench">
   <form id="wireForm">
     <h2>Connection</h2>
     <label>From<select id="from" required></select></label>
@@ -337,18 +384,33 @@
     <label>Execution<select id="timing"><option value="then">Continue after source finishes</option><option value="parallel">Run alongside other outgoing branches</option><option value="fallback">Only if the source returns no result</option></select></label>
     <label>Condition<input id="condition" placeholder="e.g. score ≥ 0.48 and fits the budget"></label>
     <div id="wireFields" class="fields"></div>
-    <label>Notes<textarea id="note" rows="2" placeholder="What should pass between them?"></textarea></label>
+    <label>Builder note · this wire only<textarea id="note" rows="2" placeholder="For example, rank tool descriptions against the request. Do not search memory or run the tools."></textarea></label>
+    <section class="tuning" id="wireBehavior"></section>
+    <div class="labButtons"><button type="button" id="testWire">Test wire</button><button type="button" id="copyWire">Save a copy</button></div>
+    <p id="wireError" class="formError" role="alert"></p>
     <div class="row"><button type="button" id="removeLink">Remove</button><div class="spacer"></div><button type="button" id="cancelLink">Cancel</button><button class="primary">Save link</button></div>
   </form>
 </dialog>
-<dialog id="brief"><h2>Board context</h2><p>Your selected builder receives this text with your message. The text updates as the board changes.</p><pre id="briefText"></pre><div class="row"><button id="copy">Copy text</button><div class="spacer"></div><button id="done">Back to chat</button><button id="implement" class="primary" hidden>Prepare build</button></div></dialog>
+<dialog id="mcpDialog">
+  <div class="row"><h2>Connect your coding agent</h2><div class="spacer"></div><button id="closeMcp">Close</button></div>
+  <p id="mcpStatus" aria-live="polite"></p>
+  <section id="mcpSetup" hidden>
+    <p>Open the same workspace in your coding agent. Add this local stdio server in its MCP settings, then reconnect the client. If it asks for separate fields, use the command and arguments below.</p>
+    <pre id="mcpConfig" tabindex="0"></pre>
+    <div class="row"><button class="primary" id="copyMcp">Copy configuration</button><button id="disconnectMcp">Disconnect design</button></div>
+    <h3>Ask your agent</h3>
+    <p>Read vyb_skill and vyb_blueprint. Explain the design and any open questions. After I approve changes, implement them in this workspace and run vyb_check.</p>
+    <p>The server is read-only. Your agent uses its own file permissions and may send project data to its provider. Run a pulse in VybSpace to verify behavior.</p>
+  </section>
+</dialog>
+<dialog id="brief"><div class="row"><h2>Board context</h2><div class="spacer"></div><button id="connectMcp" class="primary" hidden>Connect MCP</button></div><p id="briefHelp"></p><pre id="briefText"></pre><pre id="checkReport" aria-live="polite" hidden></pre><div class="row"><button id="checkSource">Check source</button><button id="copy">Copy text</button><div class="spacer"></div><button id="done">Back to chat</button><button id="implement" class="primary" hidden>Prepare build</button></div></dialog>
 <dialog id="buttonGuide" aria-labelledby="guideTitle">
   <div class="row"><h2 id="guideTitle">Button guide</h2><div class="spacer"></div><button id="closeGuideIndex">Close</button></div>
   <input id="findControl" type="search" aria-label="Find a button or task" placeholder="Find a button or task, like snap, memory or replay…">
   <p id="guideEmpty" hidden>No match. Try a button name or a shorter word.</p>
   <div id="buttonTopics">
     <section><h3>Top bar · Workspaces</h3>
-      <p><b>Agent name / + New agent</b> Switch folders or create a local agent with a name, Ollama model and instructions.</p>
+      <p><b>Agent name / + New agent</b> Click the agent name to switch folders. New agent offers a runnable Starter or a Custom design. For a starter, click a card to configure it or use Settings beside Send.</p>
       <p><b>Test clone</b> Copy Python and skill files and requirements to a new workspace. Databases stay behind. Tools and external services can still affect real files.</p>
       <p><b>Recordings / Back to live</b> Open a saved pulse, compare runs or return to current code. A rerun uses current files and data.</p>
       <p><b>Watching files / Rescan ↻</b> Watch for source changes or refresh the map immediately.</p>
@@ -368,13 +430,16 @@
       <p><b>Saved designs / Duplicate</b> Pick a draft from the dropdown. Open <b>Draft options</b> to rename, duplicate, open or export a design, manage records and add source symbols.</p>
       <p><b>New blank / + New blueprint</b> Start an empty sketch or a connected workflow with a prompt input. <b>Open / Export</b> read and write design files.</p>
       <p><b>+ Step / + Next step</b> Choose the job, placement, inputs and outputs. Drag Step, Decision, System, Hook, RAG filter or Return from the bottom toolbar straight onto the board. A decision uses <b>+ Yes</b> and <b>+ No</b> for its two outcomes. Select a step to edit it. Use <b>Details</b> to see its fields or remove it.</p>
-      <p><b>Connect / Wires</b> Link cards or drag between their dots. Click a gold wire to edit fields, method, timing or conditions, reverse it or remove it. Source lines are references.</p>
+      <p><b>Builder notes</b> Use a box or wire editor to explain a special case. Review blueprint shows each note with its owner. Check source compares labels and direct calls. A pulse shows which parts actually ran.</p>
+      <p><b>Component tests</b> Double-click a design box or click a dashed wire. Choose a behavior, enter sample values and use Test box or Test wire. Save a copy to My components or keep it in this tab’s temporary palette. Use + System in Palette for a standalone board. Tests run the saved actions with sample inputs. A live pulse still runs the agent’s own code.</p>
+      <p><b>Palette</b> Open the right-hand tab to design with color-coded boxes and wires. Drop a box on the grid, a card or a dashed wire. Select the starting box and drop a wire on the destination. Check the direction, fields and timing before saving.</p>
+      <p><b>Connect / Wires</b> Link cards or drag between their dots. Click a dashed wire to edit fields, method, timing or conditions, reverse it or remove it. Source lines are references.</p>
       <p><b>3D grid / Snap on / Free move</b> Tilt the board, turn it with the slider or toggle alignment. Hold Alt while dragging to bypass snapping. <b>Arrange</b> realigns this board.</p>
       <p><b>Open inside / Main board</b> Enter a system, then use the path in Design to return to a parent level.</p>
       <p><b>Local only / Local records</b> Request a local build or define record formats, fields and storage. <b>Source symbols &amp; templates</b> adds existing code references or a Markdown Q&amp;A design.</p>
     </section>
     <section><h3>Bottom tools · My components</h3>
-      <p><b>Components / My components</b> Search your library, pick a category or use the arrows to page through parts. Drag parts onto cards, gold wires or empty space. <b>Build a system</b> starts a reusable draft with named inputs.</p>
+      <p><b>Components / My components</b> Search your library, pick a category or use the arrows to page through parts. Drag parts onto cards, dashed wires or empty space. <b>Build a system</b> starts a reusable draft with named inputs.</p>
       <p><b>Pre-hook / Post-hook / RAG filter</b> Change data before or after a step, or keep retrieval results that meet a minimum score. A <b>Formula</b> describes a custom calculation for the builder.</p>
       <p><b>Return fields / Respond</b> Pass data back from a system or end an agent path with a reply.</p>
       <p><b>Test system / Run test</b> Check built-in operations with sample values. Expand a result and choose <b>Show on board</b> to locate that step.</p>
@@ -385,6 +450,8 @@
       <p><b>Top prompt / Send / Pulse</b> Run the current agent. Pause, resume or stop a running pulse. <b>Output</b> shows its reply and logs.</p>
       <p><b>Trace / Model context</b> Inspect recorded calls and available model requests. Detailed capture for the next run may store private information locally.</p>
       <p><b>Builder / ⓘ</b> Choose the coding agent in the dropdown. Open settings to check its target, start a new chat or explore Finch. Drag the divider or use the expand button to resize.</p>
+      <p><b>Review blueprint → Connect MCP</b> Copy the configuration into your coding agent’s local stdio settings. Ask it to read vyb_skill and vyb_blueprint. The link follows this saved draft until you choose Disconnect design.</p>
+      <p><b>Builder note / Check source</b> Explain exceptions on the relevant box or wire. Use Check source to compare the design with Python labels and calls. Run a pulse to verify behavior.</p>
       <p><b>Review blueprint / Copy text / Back to chat</b> Check the architecture instructions attached to your message. Resolve any checks before <b>Prepare build</b> fills in the draft.</p>
       <p><b>/plan / Send</b> Ask for a read-only plan or send a request to the selected builder. A build can edit files and run commands. Verify changes with a real pulse.</p>
     </section>

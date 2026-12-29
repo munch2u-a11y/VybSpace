@@ -1,7 +1,10 @@
 """Loopback garage for the selected working tree and locally created agents."""
 import argparse
 import records
+import reader
+import tempfile
 import builders
+import behaviors
 from content import content
 from designs import designs
 import json
@@ -75,14 +78,25 @@ def projects():
 
 def create_agent(data):
     directory = workspace(data['name'])
-    if directory==default_root or not data['model'] or not data['role'].strip():
-        raise ValueError('Enter a name, a local model and instructions.')
-    program = (HERE/'starter.py').read_text()
-    program = program.replace('INSTRUCTIONS = None','INSTRUCTIONS = '+repr(str(data['role'])),1)
-    program = program.replace('MODEL = None','MODEL = '+repr(str(data['model'])),1)
+    basic=data.get('template')=='starter'
+    if not data['name'] or directory==default_root or not data['model'] or not (basic or data['role'].strip()):
+        raise ValueError('Enter a name, a local model and instructions for a custom agent.')
+    if directory.exists():
+        raise ValueError('An agent with this name already exists. Choose another name.')
+    program=(HERE/('basic.py' if basic else 'starter.py')).read_text()
+    if not basic:
+        program=program.replace('INSTRUCTIONS = None','INSTRUCTIONS = '+repr(data['role']),1)
+    program=program.replace('MODEL = None','MODEL = '+repr(data['model']),1)
     directory.mkdir(mode=0o700,parents=True,exist_ok=False)
-    with (directory/'app.py').open('x') as handle:
-        handle.write(program)
+    try:
+        if basic:
+            shutil.copyfile(builders.TOOLS,directory/'workbench.py')
+            (directory/'SKILL.md').touch()
+        with (directory/'app.py').open('x') as handle:
+            handle.write(program)
+    except OSError:
+        shutil.rmtree(directory,ignore_errors=True)
+        raise
     return dict(project=directory.name)
 
 lock = threading.Lock()
@@ -156,7 +170,7 @@ def scan(root, force=False):
     return graph
 
 
-def launch(data, graph):
+def launch(data, graph, blueprint=None):
     root,entry,python,params = Path(graph['root']),graph['entry'],graph['python'],graph['params']
     files = [p for p in graph['files'] if not p.startswith('@habitus/')]
     message = data['message']
@@ -173,15 +187,15 @@ def launch(data, graph):
                 if name not in projects() and not (name=='' and default_root!=builders.FINCH):
                     raise ValueError('This builder workspace is unavailable.')
                 source=scan(workspace(name))
-            return builders.start(options,graph,data,source,cli)
+            return builders.start(options,graph,data,source,cli,blueprint)
         options['env']=dict(os.environ,VYB_WORKSPACE=str(root),VYB_MODE='plan' if data.get('plan') else 'edit',
-                            VYB_PYTHON=python,VYB_TOOLS=str(builders.TOOLS))
+                            VYB_PYTHON=python,VYB_TOOLS=str(builders.TOOLS),**builders.reader_env(blueprint))
         if data.get('plan'):
             child=subprocess.Popen([sys.executable,'-B',str(HERE/'plan.py')],**options)
             child.stdin.write(json.dumps(dict(session=data.get('session'),message=message))+'\n')
             child.stdin.flush()
             return child,None
-        cmd = ['codex','exec','--sandbox','workspace-write','--skip-git-repo-check','--json']
+        cmd = ['codex',*builders.reader_args(blueprint),'exec','--sandbox','workspace-write','--skip-git-repo-check','--json']
         if data.get('session'):
             import uuid
             cmd += ['resume',str(uuid.UUID(data['session']))]
@@ -193,8 +207,13 @@ def launch(data, graph):
         raise ValueError('Unknown mode.')
     if entry not in files or not entry.endswith('.py'):
         raise ValueError('No indexed Python entry. Start the garage with --entry script.py.')
-    if graph['cloned']:
-        options['env']=dict(os.environ,INHABYT_DATA=str(root/'data'))
+    if graph['cloned'] or graph.get('starter'):
+        options['env']=os.environ.copy()
+        if graph['cloned']:
+            options['env']['INHABYT_DATA']=str(root/'data')
+        if graph.get('starter'):
+            options['env'].pop('VYB_FINCH',None)
+            options['env'].update(VYB_MODE='plan',VYB_WORKSPACE=str(root))
     trace, writer = os.pipe()
     reader, manifest = os.pipe()
     try:
@@ -275,7 +294,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get('Host') != origin[7:]:
             return self.send_error(403)
         target = self.path.split('?')[0]
-        if target not in ('/','/board.js','/design.js','/components.js','/meaning.js','/style.css'):
+        if target not in ('/','/board.js','/design.js','/components.js','/lab.js','/guidance.js','/meaning.js','/style.css'):
             return self.send_error(404)
         file = HERE/('index.html' if target=='/' else target[1:])
         self.reply(file.read_bytes(),mimetypes.guess_type(file)[0])
@@ -284,6 +303,7 @@ class Handler(BaseHTTPRequestHandler):
         if (self.headers.get('Host') != origin[7:] or self.headers.get('Origin') != origin
                 or self.headers.get('Content-Type')!='application/json'):
             return self.send_error(403)
+        attachment=None
         try:
             data = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
             if self.path=='/builders':
@@ -310,8 +330,19 @@ class Handler(BaseHTTPRequestHandler):
             root = workspace(data.get('project'))
             if not root.is_dir():
                 raise ValueError('Workspace no longer exists.')
+            if self.path=='/behavior':
+                try:
+                    return self.reply(behaviors.apply(data['config'], data['input']))
+                except (ArithmeticError, AttributeError, RecursionError, IndexError) as exc:
+                    raise ValueError(str(exc)) from exc
+            if self.path=='/mcp-config':
+                reader.connected(root, data['id'])
+                args = ['-B', str(HERE/'reader.py'), '--mcp', '--workspace', str(root), data['id']]
+                return self.reply(dict(mcpServers={'vybspace': dict(command=sys.executable, args=args)}))
+            if self.path=='/reader-check':
+                return self.reply(reader.check(root,data['blueprint']))
             if self.path=='/components':
-                return self.reply(records.components(data))
+                return self.reply(dict(**records.components(data),runtime=str(HERE/'behaviors.py')))
             if self.path=='/designs':
                 return self.reply(designs(root,data))
             if self.path=='/answer':
@@ -371,7 +402,12 @@ class Handler(BaseHTTPRequestHandler):
                 if not run:
                     before=builders.snapshot(root,current['files'])
                 try:
-                    child, trace = launch(data,current)
+                    path=None
+                    if data['mode']=='codex' and data.get('blueprint'):
+                        attachment=tempfile.TemporaryDirectory(prefix='builder-',dir=records.folder)
+                        path=Path(attachment.name)/'design.json'
+                        path.write_text(json.dumps(dict(root=str(root),blueprint=data['blueprint'])))
+                    child, trace = launch(data,current,path)
                 except Exception:
                     if run:
                         records.status(run,'launch failed')
@@ -392,6 +428,9 @@ class Handler(BaseHTTPRequestHandler):
                         after=builders.snapshot(root,inventory(root))
                         report=list(builders.changes(before,after))
                         self.wfile.write((json.dumps(['changes',report])+'\n').encode())
+                        if path:
+                            audit=reader.check(root,data['blueprint'])
+                            self.wfile.write((json.dumps(['reader',audit])+'\n').encode())
                     if connected:
                         try:
                             self.wfile.write((json.dumps(event)+'\n').encode())
@@ -407,6 +446,9 @@ class Handler(BaseHTTPRequestHandler):
             pass
         except (OSError,ValueError,KeyError,TypeError) as exc:
             self.reply(dict(error=str(exc)))
+        finally:
+            if attachment:
+                attachment.cleanup()
 
 
 def open_server():

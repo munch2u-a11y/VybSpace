@@ -366,6 +366,7 @@ function prepare() {
   design.update(graph,edges.map(e=>({...e,caption:label(e)})))
 }
 function label(e) {
+  if(e.wireSites?.length)return [...new Set(e.wireSites.map(site=>site.method))].join(' / ')
   if(e.how==='prompt')return 'instructions'
   if(e.how==='runtime') return e.label
   if(e.how==='pattern') return 'SKILL.md'
@@ -481,6 +482,7 @@ function draw(autofit=true) {
     t.textContent=caption.length>14?caption.slice(0,13)+'…':caption
     const title=document.createElementNS(svg.namespaceURI,'title')
     title.textContent=nodes[e.a].name+' → '+nodes[e.b].name+' · '+caption+' · '+nodes[e.a].path+':'+e.line
+    for(const site of e.wireSites||[])title.textContent+='\nLine '+site.line+' · '+site.method+' · '+site.purpose
     g.append(title,path,t)
     const arrow=document.createElementNS(svg.namespaceURI,'path')
     arrow.setAttribute('d',vertical?'M'+(v-4)+' '+(end-15)+' l4 7 4 -7z':'M'+(end-15)+' '+(b.y-4)+' l7 4 -7 4z')
@@ -928,15 +930,15 @@ document.onkeydown=e=>{
 let archive,runId,paused=false,comparison,reopening=false
 let scanning=false
 async function refresh(force=false) {
-  if(scanning||busy||archive||$('#editText').open) return
+  if(scanning||busy||archive||$('#editText').open||$('#slotDialog').open)return
   scanning=true
   try {
     const result=await api('map',{rescan:force,revision:force?null:graph?.revision,fingerprint:graph?.fingerprint})
     if(archive||busy) return
     if (result.nodes) {
       if(graph && graph.fingerprint!==result.fingerprint) {
+        if(steps.length)log('pulse','Source changed','Previous trace cleared to keep line references current.','err')
         resetTrace()
-        log('pulse','Source changed','Previous trace cleared to keep line references current.','err')
       }
       graph=result
       $('#project').textContent=graph.root.split('/').at(-1)
@@ -1052,6 +1054,8 @@ $('#plan').onclick=()=>{
 }
 function setMode(next) {
   mode=next
+  for(const id of ['#logs','#agentControls','#builderContext'])$(id).hidden=mode==='palette'
+  $('#paletteTab').disabled=!graph||(!design.active&&busy)
   $('#attachment').hidden=mode!=='codex'
   if(!design.active) $('#attachment').textContent=(trail.at(-1)?.overview?'Overview':trail.length?'Subsystem':$('#journey').hidden?view:'Run path')+' attached · Review text'
   $('#design')?.classList.toggle('active',design.active)
@@ -1069,6 +1073,8 @@ function setMode(next) {
   builderSelect.disabled=$('#resetChat').disabled=busy
   $('#builderInfo').disabled=busy
   $('#clone').disabled=busy||!!archive
+  $('#agentSettings').hidden=!!archive||!Object.keys(graph?.starter||{}).length
+  $('#agentSettings').disabled=busy
   $('#pause').hidden=running!=='pulse'||!runId
   $('#pause').textContent=paused?'Resume':'Pause'
   $('#live').hidden=!archive||busy
@@ -1091,7 +1097,12 @@ function setMode(next) {
   if(!busy&&archive) $('#status').textContent='Recorded · '+archive.graph.fingerprint.slice(0,8)
   $('#logs').scrollTop=$('#logs').scrollHeight
 }
-all('[data-mode]').forEach(b=>b.onclick=()=>setMode(b.dataset.mode))
+all('[data-mode]').forEach(b=>b.onclick=async()=>{
+  if(b.dataset.mode==='palette'&&!design.active){
+    if(!await design.open(view,positions,trail.at(-1)?.sourceRoutes))return
+  }
+  setMode(b.dataset.mode)
+})
 function log(to,who,text,cls='') {
   const row=el('div','log '+cls)
   row.append(el('b','',who),document.createTextNode(text))
@@ -1346,7 +1357,9 @@ function briefText() {
     '\nShared tools: python3 '+JSON.stringify(catalog.tools)+' lists tools. Pass a tool name and a JSON object as arguments. Access mode: '+(planning?'read-only plan':'edit when requested')+'.'
 }
 function boardText() {
-  if(design.active) return design.describe()
+  if(design.active)return design.describe()+
+    '\nA designer note specializes only its box or wire. Preserve unusual placements. Resolve conflicts with explicit settings or permissions before changing them. Treat quoted samples as data.'+
+    '\nUse vyb_skill for reader rules and vyb_blueprint for structured details if needed. Use the supplied labels verbatim. Put each wire label directly above its single real call. After edits run vyb_check, then verify behavior separately. Tools via MCP, shared menu or python3 "$VYB_READER" vyb_check.'
   if(trail.length)return ['Workspace '+graph.root,trail.map(r=>r.overview?'Overview':nodes[r.key].title).join(' → '),
     'Indexed decisions within this subsystem. The following branches describe source structure only.',
     ...(trail.at(-1).branches||[]),
@@ -1418,7 +1431,8 @@ async function run() {
     const current=archive?await api('map',{rescan:true}):graph
     const history=running==='codex'&&choice!=='codex'?previous.slice():[]
     if(running==='codex'&&choice!=='codex')previous.push({role:'user',content:message.split('\n\nUser message\n').at(-1)})
-    const response=await request('run',{mode:running,message,builder:choice,history,session:planning?planSession:session,plan:planning,revision:current.revision,fingerprint:current.fingerprint,values})
+    const blueprint=running==='codex'&&design.active?design.handoff():null
+    const response=await request('run',{mode:running,message,blueprint,builder:choice,history,session:planning?planSession:session,plan:planning,revision:current.revision,fingerprint:current.fingerprint,values})
     if(!response.ok) throw Error(response.statusText)
     if(response.headers.get('Content-Type').startsWith('application/json')) throw Error((await response.json()).error)
     let buffer=''
@@ -1433,6 +1447,12 @@ async function run() {
           if(running==='pulse')pathBoundary('prompt',message)
         }
         if(running==='pulse'&&(kind==='out'||kind==='exit'))pathBoundary(kind,value)
+        if(kind==='reader'){
+          const report=el('details','toolReceipt')
+          report.append(el('summary','',value.summary),el('pre','facts',value.findings.join('\n')))
+          $('#codex').append(report)
+          $('#logs').scrollTop=$('#logs').scrollHeight
+        }
         if(kind==='changes'){
           const box=el('details','toolReceipt changeReport')
           box.append(el('summary','',value.length?'Workspace changes · '+value.map(c=>c.path+' '+c.action).join(', '):'No indexed files changed'))
@@ -1506,7 +1526,7 @@ const design=designer({api,warn,$,el,button,icon,badge,rename,presets,briefText,
     fit()
   },
   chat:()=>setMode('codex'),
-  exit:()=>{draw();inspect(tab);setMode(mode)}
+  exit:()=>{draw();inspect(tab);setMode(mode==='palette'?'pulse':mode)}
 })
 // The event trail records temporal order. The original map retains caller relationships.
 function stageLabel(m) {
@@ -1695,41 +1715,155 @@ function pathCard(event,caption,op,text){
   if(!reopening&&!$('#journey').hidden&&!chosenStep&&!trail.length)$('#journey').scrollTop=$('#journey').scrollHeight
 }
 
-function switchProject(name,created=false) {
+function switchProject(name,created=false,custom=false) {
   if(input.value.trim()||$('#prompt').value.trim()) {
     if(!confirm('Switch agents and discard the unsent text?')) return
   }
-  if(created)tour('create',name)
-  location.assign(name?'/?agent='+encodeURIComponent(name):'/')
+  if(created&&!custom)tour('create',name)
+  location.assign(name?'/?agent='+encodeURIComponent(name)+(custom?'&design=1':''):'/')
 }
-async function openProjects() {
+function startMode(custom){
+  $('#startBasic').setAttribute('aria-pressed',String(!custom))
+  $('#startCustom').setAttribute('aria-pressed',String(custom))
+  $('#agentRole').required=custom
+  $('#customRole').hidden=!custom
+  $('#startInfo').textContent=custom?
+    'Start with a single model and your instructions. You’ll go straight to Design to build your own architecture.':
+    'Start with a working chat agent. Click cards on the board to edit its system prompt, add notes or connect skills and tools.'
+  $('#createAgent').textContent=custom?'Create and design':'Create and open'
+}
+$('#startBasic').onclick=()=>startMode(false)
+$('#startCustom').onclick=()=>startMode(true)
+async function fillModels(select){
+  const {models}=await api('models',{})
+  const names=models.filter(name=>!name.toLowerCase().includes('embed'))
+  select.replaceChildren(...names.map(name=>new Option(name,name)))
+  if(!names.length)throw Error('No local chat model found. Install one in Ollama, then reopen this window.')
+}
+async function openProjects(create){
   $('#projectError').textContent=''
+  $('#projectTitle').textContent=create?'New agent':'Local agents'
+  $('#projectChooser').hidden=create
+  $('#createForm').hidden=!create
   $('#agentModel').replaceChildren()
-  $('#projects').showModal()
+  $('#projectList').replaceChildren()
+  startMode(false)
+  if(!$('#projects').open)$('#projects').showModal()
+  if(create)$('#agentName').focus()
   try {
     const result=await api('projects',{})
-    $('#projectList').replaceChildren(...['',...result.projects].map(name=>{
-      const b=button((name.replace(/^@/,'')||graph.default)+(result.active?.[name]?' · Active pulse':''),()=>switchProject(name))
-      b.disabled=name===project
-      return b
-    }))
-    $('#destination').textContent='New folder inside '+result.folder
-    const {models}=await api('models',{})
-    for(const model of models.filter(name=>!name.includes('embed'))) $('#agentModel').add(new Option(model,model))
+    if(!create){
+      $('#projectList').replaceChildren(...['',...result.projects].map(name=>{
+        const b=button((name.replace(/^@/,'')||graph.default)+(result.active?.[name]?' · Active pulse':''),()=>switchProject(name))
+        b.disabled=name===project
+        return b
+      }))
+      return
+    }
+    $('#destination').textContent='Saved in '+result.folder
+    await fillModels($('#agentModel'))
     tour()
-    if(!$('#agentModel').length) $('#projectError').textContent='No local chat model found in Ollama.'
-  } catch(e) {$('#projectError').textContent=e.message}
+  } catch(e) {$('#projectError').textContent='Check that Ollama is running. '+e.message}
 }
-$('#workspace').onclick=$('#newAgent').onclick=openProjects
+$('#workspace').onclick=()=>openProjects(false)
+$('#newAgent').onclick=$('#createFromPicker').onclick=()=>openProjects(true)
 $('#cancelProject').onclick=()=>$('#projects').close()
 $('#createForm').onsubmit=async event=>{
   event.preventDefault()
+  const custom=$('#agentRole').required
+  $('#projectError').textContent=''
   $('#createAgent').disabled=true
   try {
-    const result=await api('create',{name:$('#agentName').value.trim(),model:$('#agentModel').value,role:$('#agentRole').value.trim()})
-    switchProject(result.project,true)
+    const result=await api('create',{name:$('#agentName').value.trim(),model:$('#agentModel').value,
+      template:custom?'custom':'starter',role:custom?$('#agentRole').value.trim():''})
+    switchProject(result.project,true,custom)
   } catch(e) {$('#projectError').textContent=e.message}
   finally {$('#createAgent').disabled=false}
+}
+
+const starterSlots={
+  system_prompt:['System prompt','Describe the job, tone and boundaries of this agent.','Use Finch’s system prompt'],
+  retrieve:['Notes · RAG','Separate notes with a blank line. TF-IDF ranks paragraphs by word overlap with the prompt. Only matching notes go to the model.','Add example notes'],
+  skills:['Skills','Write a reusable method in SKILL.md. The agent reads it on every turn. Leave it empty for no skill.','Use Finch’s coding skill'],
+  tools:['Tools','Top prompts and /plan can only read. When you select this agent as a builder, edit mode can also use the extra permissions you check.','Select Finch’s three read tools'],
+  work:['Local model','Choose an installed Ollama model. For tools, use a model that supports tool calling.']
+}
+const toolOptions={list_files:'List files',read_file:'Read files',search:'Search text',rename_component:'Rename components',
+  replace_text:'Edit files',create_file:'Create files',run_command:'Run commands'}
+const readTools=['list_files','read_file','search']
+const noteExample='Project guide: The editing checklist is in SKILL.md. Read it when asked how to change a file.\n\nDeployment guide: Verify installation steps before publishing.'
+$('#agentSettings').onclick=()=>{
+  $('#settingsList').replaceChildren()
+  for(const [slot,[title]] of Object.entries(starterSlots)){
+    if(!Object.hasOwn(graph.starter,slot))continue
+    const b=button(title,()=>{$('#starterSettings').close();editSlot(slot)})
+    b.dataset.setting=slot
+    b.append(el('small','',graph.starter[slot]?'Edit':'Empty · Click to add'))
+    $('#settingsList').append(b)
+  }
+  $('#starterSettings').showModal()
+}
+async function editSlot(slot){
+  if(busy||archive)return
+  const modal=$('#slotDialog'),text=$('#slotText'),menu=$('#slotTools'),model=$('#slotModel'),example=$('#slotExample')
+  const [title,description,label]=starterSlots[slot]
+  const key='app.py#'+slot
+  try{
+    const saved=await api('content',{slot})
+    if(slot==='work')await fillModels(model)
+    if(busy||archive||modal.open)return
+    modal.dataset.slot=slot
+    $('#slotTitle').textContent=title
+    $('#slotInfo').textContent=description
+    $('#slotError').textContent=''
+    text.defaultValue=saved.text
+    text.hidden=slot==='tools'||slot==='work'
+    text.value=saved.text
+    text.required=slot==='system_prompt'
+    text.placeholder=slot==='retrieve'?'Add a reference note…':'Describe how the agent should work…'
+    model.hidden=slot!=='work'
+    if(!model.hidden)model.value=saved.text
+    model.required=!model.hidden
+    menu.hidden=slot!=='tools'
+    menu.replaceChildren()
+    if(!menu.hidden){
+      const enabled=saved.text.split(/\s+/)
+      for(const [name,caption] of Object.entries(toolOptions)){
+        if(name==='rename_component')menu.append(el('small','','Optional · Builder edit mode only'))
+        const row=el('label'),check=el('input')
+        check.type='checkbox';check.value=name;check.checked=enabled.includes(name)
+        row.append(check,document.createTextNode(caption))
+        menu.append(row)
+      }
+    }
+    example.hidden=!label||(!saved.example&&slot!=='tools'&&slot!=='retrieve')
+    example.textContent=label||''
+    example.onclick=()=>{
+      if(slot==='tools'){
+        for(const box of menu.querySelectorAll('input'))box.checked=readTools.includes(box.value)
+      }else if(slot==='retrieve')text.value=[text.value.trim(),noteExample].filter(Boolean).join('\n\n')
+      else text.value=saved.example
+      tour()
+    }
+    $('#slotInside').hidden=!canEnter(nodes[key])
+    $('#slotInside').onclick=()=>{modal.close();choose(key);enterSystem(key,null,true)}
+    $('#slotForm').onsubmit=async event=>{
+      event.preventDefault()
+      const value=slot==='work'?model.value:slot==='tools'?all('#slotTools input:checked').map(b=>b.value).join(' '):text.value
+      $('#saveSlot').disabled=true
+      try{
+        const result=await api('content',{slot,text:value,stamp:saved.stamp})
+        if(!result.saved)throw Error('The saved file did not match. Reopen it to review.')
+        modal.close()
+        await refresh(true)
+        if(value.trim())tour(slot)
+        else tour()
+      }catch(e){$('#slotError').textContent=e.message}
+      finally{$('#saveSlot').disabled=false}
+    }
+    modal.showModal()
+    tour()
+  }catch(e){warn(e.message)}
 }
 
 $('#clone').onclick=()=>{
@@ -2137,8 +2271,11 @@ function systemItems(key,call){
     if(e.kind==='call'||e.kind==='read'){
       const target=nodes[e.b]
       if(!target||(!call&&!target.displayName&&!guide[target.name]&&['Agent.check','Agent.log','dump','schema','post','pool_cost','excerpt_id'].includes(target.name)))return
-      list.push({observation:call?e:null,key:e.b,span:e.span,line:target.line,title:target.title,role:target.role,
-        note:e.kind==='read'?'Read skill instructions':target.declaredRole?target.about:target.subtitle,description:target.about})
+      const edge=call?edges.find(link=>link.a===key&&link.b===e.b):e
+      const wire=edge?.wireSites?.find(site=>site.line===e.line)
+      list.push({observation:call?e:null,key:e.b,span:e.span,line:target.line,title:target.title,role:target.role,wire,
+        note:wire?.method||(e.kind==='read'?'Read skill instructions':target.declaredRole?target.about:target.subtitle),
+        description:wire?wire.method+' · '+wire.purpose+'\n'+target.about:target.about})
       return
     }
     if(call&&(e.kind==='model_request'||e.meta)){
@@ -2160,9 +2297,11 @@ function systemItems(key,call){
   else {
     for(const op of ops.values())item({at:op.line})
     for(const e of outgoing(key).filter(e=>e.how!=='runtime').sort((a,b)=>a.line-b.line)){
-      const prior=list.length
-      item({...e,kind:'call'})
-      if(list.length>prior)list.at(-1).sourceLine=e.line
+      for(const line of new Set([e.line,...(e.wireSites||[]).map(site=>site.line)])){
+        const prior=list.length
+        item({...e,line,kind:'call'})
+        if(list.length>prior)list.at(-1).sourceLine=line
+      }
     }
     list.sort((a,b)=>(a.sourceLine||a.line)-(b.sourceLine||b.line))
   }
@@ -2890,7 +3029,9 @@ function renderCircuit(s){
   }
   for(const v of parts){
     const r=v.r,count=s.call?v.indices.length:0
-    const b=button('',()=>jump(v),'substep')
+    const slot=s.overview&&!s.call&&!archive&&!r.event&&r.key.startsWith('app.py#')?nodes[r.key]?.name:null
+    const editable=slot&&Object.hasOwn(graph.starter||{},slot)
+    const b=button('',()=>editable?editSlot(slot):jump(v),'substep')
     b.classList.toggle('gate',!!v.gate)
     b.style.setProperty('--c',colors[r.role])
     b.append(badge(r))
@@ -2898,8 +3039,13 @@ function renderCircuit(s){
       b.classList.add('unnamed')
       b.setAttribute('aria-label',r.title)
     }else b.append(el('strong','',r.title))
+    if(r.wire)b.append(el('span','wireTag',r.wire.method))
     if(count>1)b.append(el('span','subtotal',count+'×'))
-    if(!r.event&&canEnter(nodes[r.key]))b.append(el('b','','›'))
+    if(editable){
+      b.dataset.slot=slot
+      b.dataset.empty=String(!graph.starter[slot])
+      b.append(el('span','slotHint',graph.starter[slot]?'Edit':'+ Add'))
+    }else if(!r.event&&canEnter(nodes[r.key]))b.append(el('b','','›'))
     b.title=[r.title,r.description,s.call?(count?count+' observed':'Not observed in this call'):''].filter(Boolean).join('\n')
     const failures=v.indices.filter(i=>s.items[i].observation?.end?.kind==='unwind')
     if(failures.length){
@@ -2987,37 +3133,57 @@ $('#walk .spacer').after(syncLight)
 // dialog changes the current hint without changing the completed work.
 function setupTutorial(){
   const guide=$('#walkthrough'), picker=$('#guideStep'), toggle=$('#tutorialButton')
-  const key='vybspace.buildTour.v1'
+  const key='vybspace.buildTour.v2'
   let state=JSON.parse(sessionStorage.getItem(key)||'null')||{}
   let marked,tip,failed=false
   const blank=id=>!$(id).value.trim()
   const inside=id=>$(id).open
   const save=['#saveStep','Click Add step.']
+  function configure(slot,open,example){
+    if(!Object.hasOwn(graph?.starter||{},slot))return ['#newAgent','Start this lesson in a Starter workspace. Choose Create your agent in the tutorial menu.']
+    if(inside('#slotDialog')){
+      if($('#slotDialog').dataset.slot!==slot)return ['#slotDialog [data-dismiss]','Close this editor to return to the highlighted card.']
+      const ready=slot==='tools'?$('#slotTools input:checked'):!blank('#slotText')&&($('#slotText').value!==$('#slotText').defaultValue||graph.starter[slot]&&slot!=='system_prompt')
+      if(!ready&&!$('#slotExample').hidden)return ['#slotExample',example]
+      return ['#saveSlot','Review your changes, then click Save to agent. This updates the files in this workspace.']
+    }
+    if(inside('#starterSettings'))return ['#settingsList [data-setting='+slot+']',open]
+    const card=$('.substep[data-slot='+slot+']')
+    return card?[card,open]:['#agentSettings','Open Settings beside Send to edit your agent.']
+  }
   const lessons=[
     ['create','Create your agent',()=>{
-      if(!inside('#projects'))return ['#newAgent','Click + New agent above. You’ll create a real local agent in a separate folder, run it, then design an upgrade.']
-      if(blank('#agentName'))return ['#agentName','Name your agent, for example Note helper. This becomes its workspace folder.']
-      if(blank('#agentModel'))return ['#agentModel','Choose a local chat model. If the list stays empty, check Ollama and reopen this dialog.']
-      if(blank('#agentRole'))return ['#agentRole','Check the model above, then give it a job. Try “Rewrite my notes in one clear sentence.”']
-      return ['#createAgent','Check the model and instructions, then click Create and open. The agent will be saved on this computer.']
+      if(!inside('#projects'))return ['#newAgent','Click + New agent. You’ll turn a blank Starter into your own version of Finch, a coding assistant. The original Finch stays separate.']
+      if($('#createForm').hidden)return ['#createFromPicker','Choose New agent to create a separate workspace.']
+      if($('#agentRole').required)return ['#startBasic','Choose Starter for this tutorial. Custom opens the full designer.']
+      if(blank('#agentName'))return ['#agentName','Name your copy “My Finch” or choose another name. This becomes its workspace folder.']
+      if(blank('#agentModel'))return ['#agentModel','Choose a local chat model that supports tools. If the list stays empty, check Ollama and reopen this dialog.']
+      return ['#createAgent','Choose a model that supports tools, then click Create and open. Results vary by model.']
     }],
-    ['pulse','Run your agent',()=>{
+    ['system_prompt','Give Finch a job',()=>configure('system_prompt','Click System prompt. This sets the role and boundaries for every reply.','Use Finch’s system prompt to turn the general assistant into a coding partner. You can adapt the wording.')],
+    ['retrieve','Add reference notes',()=>configure('retrieve','Click Notes · RAG. Give your agent information to look up when a request matches.','Add example notes. Each paragraph is ranked separately. Later you’ll ask about the editing checklist.')],
+    ['skills','Teach a coding skill',()=>configure('skills','Click Skills. A skill is a reusable method. This starter reads it on every turn.','Use Finch’s coding skill. Read how it tells the agent to check files and verify a change.')],
+    ['tools','Connect tools',()=>configure('tools','Click Tools to let Finch inspect the workspace. Adding a skill alone does not grant access.','Select Finch’s three read tools. Leave the optional editing permissions off for this exercise.')],
+    ['pulse','Try your Finch',()=>{
       if(design.active)return ['#exit','Close Design to run the workspace agent.']
-      if(busy)return ['#runEvidence','Watch the board while the agent works. The next step waits for the process to finish.']
-      if(failed&&blank('#prompt'))return ['#prompt','The run didn’t finish cleanly. Check Output and Run path for the error. Correct the problem and send another prompt.']
-      return blank('#prompt')?['#prompt','Type a note at the top, such as “Team meeting moved to Friday, 10 am.” This sends a real request to your agent.']:
-        ['#initiate','Finish your note and click Send. The bright paths follow recorded activity. Dim paths are possibilities in the source.']
+      if(busy)return ['#runEvidence','Watch the board while the agent works. The next step waits for a recorded answer.']
+      if(failed&&blank('#prompt'))return ['#prompt','The run didn’t finish cleanly. Check Output and Run path. If the model lacks tool support, change it in Settings and try again.']
+      return blank('#prompt')?['#prompt','Try “Use list_files to show my files, then summarize the editing checklist.” To inspect the exact notes sent, enable capture in Model context first.']:
+        ['#initiate','Click Send. Watch which steps run and whether the model calls a tool.']
     }],
-    ['path','Open the run',()=>['#runPath','Open Run path above the board. It lists what the recorder saw in order, including repeat calls and errors. Model internals stay private.']],
+    ['path','Open the run',()=>{
+      const used=steps.some(s=>s.event.kind==='call'&&s.event.b==='workbench.py#invoke')
+      return ['#runPath',(used?'The recording shows a tool call. ':'No workspace tool call was recorded. Enabling a tool leaves the choice to the model. ')+'Open Run path to follow the events in order.']
+    }],
     ['inspect','Inspect a decision',()=>{
-      const e=steps.find(s=>s.event.kind==='decision')||steps.find(s=>s.event.kind==='model_request')||steps[0]
-      return [e?.element,'Click the highlighted event. A decision shows which way the program went. Prompt, terminal output and exit are separate from the trace event count.']
+      const e=steps.find(s=>s.event.kind==='decision'&&s.event.b==='app.py#work')||steps.find(s=>s.event.kind==='decision')||steps[0]
+      return [e?.element,'Click the highlighted event. At Next move, Yes means the agent can answer. No means the model asked for a tool.']
     }],
     ['details','Read the evidence',()=>inside('#inspectWindow')?
       ['#inspectWindow [data-dismiss]','Check the outcome and expand Recorded values for the inputs and next line. Click Close to go back.']:
       ['#sideTabs button[data-tab=details]:not(#inspectSummary)','Click Inspect at the bottom to see what the recorder captured at that step.']],
-    ['back','Return to the board',()=>['#backSystem','Use Back to leave Run path. The recording stays available while you design a change.']],
-    ['library','Find components',()=>[design.active?'#shelfTab':'#openShelf','Click Components below the board. You’ll build a reusable text cleaner in a draft. The live agent stays unchanged.']],
+    ['back','Return to the board',()=>['#backSystem','Use Back to leave Run path. The recording stays available.']],
+    ['library','Finish or keep designing',()=>[design.active?'#shelfTab':'#openShelf','Your agent is saved. Choose it under My agents in Builder to use it with /plan. Click Finish here, or open Components for an optional lesson on reusable systems.']],
     ['system','Start a system',()=>{
       if(!inside('#stepEditor'))return ['#newSystem','Click + Build a system. A system groups steps you can test and reuse.']
       if(blank('#stepName'))return ['#stepName','Name this system Clean text. It will take one field called request.']
@@ -3100,7 +3266,7 @@ function setupTutorial(){
     picker.selectedIndex=i
     $('#guideCount').textContent=(i+1)+' / '+lessons.length
     $('#guideBack').disabled=i===0
-    $('#guideNext').textContent=i===lessons.length-1?'Finish':'Skip'
+    $('#guideNext').textContent=i===lessons.length-1||state.id==='library'?'Finish':'Skip'
     render()
   }
   function close(){
@@ -3117,7 +3283,7 @@ function setupTutorial(){
     if(action==='insert'&&state.component&&data!==state.component){render();return}
     if(action===state.id){
       if(action==='create'){
-        sessionStorage.setItem(key,JSON.stringify({id:'pulse',workspace:data}))
+        sessionStorage.setItem(key,JSON.stringify({id:'system_prompt',workspace:data}))
         return
       }
       if(action==='publish')state.component=data
@@ -3132,7 +3298,7 @@ function setupTutorial(){
   $('#endGuide').onclick=close
   picker.onchange=()=>show(picker.selectedIndex)
   $('#guideBack').onclick=()=>show(index()-1)
-  $('#guideNext').onclick=()=>index()===lessons.length-1?close():show(index()+1)
+  $('#guideNext').onclick=()=>index()===lessons.length-1||state.id==='library'?close():show(index()+1)
   for(const name of ['input','change'])document.addEventListener(name,render,true)
   document.addEventListener('close',e=>{
     if(e.target.id==='trySystem'&&state.id==='tested')complete('tested')
@@ -3175,6 +3341,12 @@ const tour=setupTutorial()
 await refresh()
 tour()
 if(graph)await loadBuilders()
+if(graph&&new URLSearchParams(location.search).get('design')==='1'){
+  const url=new URL(location.href)
+  url.searchParams.delete('design')
+  history.replaceState(null,'',url)
+  $('#startDesign').click()
+}
 const savedRun=new URLSearchParams(location.search).get('run')
 if(savedRun&&graph)await openRun(savedRun)
 else if(graph){

@@ -2,7 +2,7 @@
 import ast
 import io
 import tokenize
-from content import resources
+from content import resources, starter_values
 import os
 import re
 from pathlib import Path
@@ -71,13 +71,21 @@ def operations(body):
     return [op for op in result.values() if op]
 
 
-def declarations(source,path,errors):
+def declarations(source,path,errors,wires):
     # A label belongs to the immediately following statement or function.
     result={}
     for token in tokenize.generate_tokens(io.StringIO(source).readline):
         if token.type!=tokenize.COMMENT or token.line[:token.start[1]].strip():
             continue
         line,text=token.start[0],token.string
+        wire=re.match(r'^#\s*vyb-wire:\s*(.*)$',text,re.I)
+        if wire:
+            method,_,purpose=wire[1].partition('|')
+            if method.strip() and purpose.strip():
+                wires[path,line+1]=dict(method=method.strip(),purpose=purpose.strip())
+            else:
+                errors.append(f'{path}:{line} · Expected # vyb-wire: method | what passes here')
+            continue
         match=re.match(r'^\s*#\s*vyb:\s*(.*)$',text,re.I)
         if not match:
             continue
@@ -100,6 +108,9 @@ def index(root, files):
     modules, classes, imports = {}, {}, {}
     annotations = {}
     prompts=[]
+    starter={}
+    wires={}
+    sites={}
     for path in sorted(files):
         if Path(path).name.lower() in SKILLS:
             body = (root/path).read_text(errors='replace')
@@ -116,7 +127,7 @@ def index(root, files):
             errors.append(str(e))
             continue
         try:
-            tags=declarations((root/path).read_text(errors='replace'),path,errors)
+            tags=declarations((root/path).read_text(errors='replace'),path,errors,wires)
         except (tokenize.TokenError,IndentationError) as exc:
             errors.append(f'{path} · Unable to read operation labels ({exc})')
             tags={}
@@ -147,6 +158,12 @@ def index(root, files):
                                     if isinstance(arg.annotation,ast.Name)}
                 visit(fn.body, name+'.')
         visit(tree.body)
+        if path=='app.py':
+            for slot,value in starter_values(tree).items():
+                if 'app.py#'+slot in nodes:
+                    starter[slot]=bool(value.value.strip())
+            if starter and 'SKILL.md' in files and 'app.py#skills' in nodes:
+                starter['skills']=bool((root/'SKILL.md').read_text(errors='replace').strip())
         for line in tags:
             errors.append(f'{path}:{line-1} · Put this label immediately above a function, assignment, list change or multi-line if.')
         for line,var,v in resources(tree):
@@ -231,6 +248,7 @@ def index(root, files):
             if b:
                 label = 'BM25' if 'BM25.' in nodes[b]['name'] else method
                 link(key,b,label,n.lineno)
+                sites.setdefault((nodes[key]['path'],n.lineno),[]).append((key,b))
             if method=='read_text' and isinstance(n.func,ast.Attribute):
                 obj = n.func.value
                 if isinstance(obj,ast.Call) and obj.args and isinstance(obj.args[0],ast.Constant):
@@ -249,6 +267,14 @@ def index(root, files):
                         if key=='skills.py#Skills.refresh' and (root/'inhabyt').is_file() and not p.startswith('data/skills/'):
                             continue
                         link(key,p,'glob',n.lineno,'pattern')
+    # A wire comment can only explain an independently resolved call site.
+    for (path,line),tag in wires.items():
+        calls=sites.get((path,line),[])
+        if len(calls)!=1:
+            errors.append(f'{path}:{line-1} · Put the wire above exactly one resolvable local call.')
+            continue
+        edge=edges[calls[0]]
+        edge.setdefault('wireSites',[]).append(dict(line=line,**tag))
     for owner,key,line in prompts:
         link(owner,key,'instructions',line,'prompt')
-    return dict(nodes=nodes,edges=list(edges.values()),errors=errors,files=sorted(files))
+    return dict(nodes=nodes,edges=list(edges.values()),errors=errors,files=sorted(files),starter=starter)

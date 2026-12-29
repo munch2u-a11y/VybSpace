@@ -58,15 +58,38 @@ def changes(before,after):
             yield dict(path=name,diff=''.join(diff),action='created' if name not in before else 'removed' if name not in after else 'edited')
 
 
-def start(options,graph,data,project,cli):
+def reader_args(path):
+    if not path:
+        return []
+    args=['-B',str(HERE/'reader.py'),'--mcp',str(path)]
+    config='mcp_servers.vybspace={command='+json.dumps(sys.executable)+',args='+json.dumps(args)+'}'
+    return ['-c',config]
+
+
+def reader_env(path):
+    if not path:
+        return {}
+    return dict(VYB_BLUEPRINT=str(path), VYB_READER=str(HERE/'reader.py'))
+
+
+def start(options,graph,data,project,cli,blueprint=None):
     root=Path(graph['root'])
     choice=data['builder']
     plan=bool(data.get('plan'))
     packet=dict(message=data['message'],history=data.get('history',[]))
     env=dict(os.environ,VYB_WORKSPACE=str(root),VYB_MODE='plan' if plan else 'edit',
              VYB_PYTHON=graph['python'],VYB_TOOLS=str(TOOLS),PYTHONDONTWRITEBYTECODE='1')
+    env.update(reader_env(blueprint))
     env.pop('VYB_FINCH',None)
-    if choice=='finch' or choice.startswith('ollama:'):
+    if project and project.get('starter') and project['entry']=='app.py':
+        # The starter speaks Finch's native chat protocol. Keep its own tool
+        # selection instead of adding the generic bridge's entire tool menu.
+        entry=Path(project['root'])/'app.py'
+        if entry.resolve()!=entry or not entry.is_file():
+            raise ValueError('Builder entry is missing or linked.')
+        argv=[project['python'],'-B','-u',str(entry)]
+        env.update(VYB_AGENT=project['root'], VYB_FINCH='1')
+    elif choice=='finch' or choice.startswith('ollama:'):
         argv=[sys.executable,'-B','-u',str(FINCH/'app.py')]
         env['VYB_FINCH']='1'
         if choice.startswith('ollama:'):

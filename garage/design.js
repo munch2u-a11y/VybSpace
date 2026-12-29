@@ -1,3 +1,5 @@
+import {explain,guidance,wireTag,boxTag} from './guidance.js'
+import {behaviorEditor,behaviorText,ranking} from './lab.js'
 import {snapshot,mount,testSystem} from './components.js'
 // A design is an overlay. Only explicit additions are implementation requests.
 export function designer({tour,api,warn,$,el,button,icon,badge,rename,presets,briefText,roles,colors,locationPath,start,fit,scale,chat,exit}) {
@@ -46,7 +48,10 @@ export function designer({tour,api,warn,$,el,button,icon,badge,rename,presets,br
   const outgoing=k=>version.links.filter(e=>e.a===k)
   const incoming=k=>version.links.filter(e=>e.b===k)
   const pass=(k,fields)=>fields??names(version.parts[k]?.gives)
-  const inputs=k=>incoming(k).flatMap(e=>pass(e.a,e.fields))
+  const sent=e=>[...new Set([...pass(e.a,e.fields),e.behavior?.output].filter(Boolean))]
+  const inputs=k=>incoming(k).flatMap(sent)
+  const stepBehavior=behaviorEditor($('#stepBehavior'),api)
+  const wireBehavior=behaviorEditor($('#wireBehavior'),api)
   const options=(field,list,value)=>{
     field.replaceChildren(...list.map(x=>new Option(x,x)))
     if(list.includes(value))field.value=value
@@ -109,11 +114,11 @@ export function designer({tour,api,warn,$,el,button,icon,badge,rename,presets,br
   }
   function stepOptions(){
     const op=$('#operation').value, test=op==='decision', comparison=$('#compare').value
-    const overlap=test&&comparison==='Overlaps'
+    const overlap=test&&comparison==='Overlaps'&&!customBehavior()
     const store=tableFor($('#stepStore').value),cols=store?.fields.map(f=>f.name)||[]
     const values=checked($('#stepFields'))
-    $('#rule').hidden=!test
-    $('#storeRow').hidden=!!draft.item||!overlap&&!['read','write'].includes(op)
+    $('#rule').hidden=!test||customBehavior()
+    $('#storeRow').hidden=customBehavior()||!!draft.item||!overlap&&!['read','write'].includes(op)
     $('#giveLabel').hidden=test||op==='output'||hook(op)||op==='return'||draft.standalone
     const map=$('#mapInputs'),before=[...map.querySelectorAll('select')].map(s=>s.value)
     map.replaceChildren()
@@ -143,14 +148,14 @@ export function designer({tour,api,warn,$,el,button,icon,badge,rename,presets,br
       }
 
     }
-    $('#transformRow').hidden=!hook(op)
+    $('#transformRow').hidden=customBehavior()||!hook(op)
     $('#transform').parentElement.hidden=op==='filter'
-    $('#scoreRow').hidden=op!=='filter'
+    $('#scoreRow').hidden=customBehavior()||op!=='filter'
     $('#transformField').parentElement.hidden=op!=='filter'&&$('#transform').value==='custom'
     options($('#transformField'),values,$('#transformField').value)
     $('#saveStep').textContent=draft?.standalone?'Start building':draft?.key?'Save changes':op==='system'&&!draft?.item?'Add & open':'Add step'
     $('#purpose').placeholder=op==='decision'?'What makes the answer Yes?':hook(op)?'Optional for built-in actions':'Describe the work and any exceptions.'
-    $('#purpose').required=!hook(op)&&!['system','return','decision','input'].includes(op)
+    $('#purpose').required=!hook(op)&&!['system','return','decision','input'].includes(op)&&!customBehavior()
     $('#doLabel').hidden=op==='return'||op==='input'||hook(op)&&(op==='filter'||$('#transform').value!=='custom')
     if($('#doLabel').hidden)$('#purpose').required=false
     $('#stepName').placeholder=quick[op][0]
@@ -166,7 +171,7 @@ export function designer({tour,api,warn,$,el,button,icon,badge,rename,presets,br
     const mapping=$('#mapping')
     const previous=[...mapping.querySelectorAll('select')].map(f=>f.value)
     mapping.replaceChildren()
-    if(op==='write')cols.forEach((col,i)=>{
+    if(op==='write'&&!customBehavior())cols.forEach((col,i)=>{
       const label=el('label','',col+'  ←'),pick=el('select')
       options(pick,['',...values],previous[i]||col)
       label.append(pick);mapping.append(label)
@@ -222,7 +227,7 @@ export function designer({tour,api,warn,$,el,button,icon,badge,rename,presets,br
     const place=choices[$('#placeStep').selectedIndex]||{}
     const {from,to,wire}=place
     const p=version.parts[key],parent=version.parts[from]
-    const fields=key?[...new Set(inputs(key))]:parent?pass(from,version.links[wire]?.fields):[]
+    const fields=key?[...new Set(inputs(key))]:parent?wire!=null?sent(version.links[wire]):pass(from):[]
     const manual=!fields.length
     const values=manual?names($('#takes').value):fields
     $('#inputNames').hidden=!manual||p?.op==='input'
@@ -236,8 +241,23 @@ export function designer({tour,api,warn,$,el,button,icon,badge,rename,presets,br
   }
   $('#takes').oninput=refreshPlacement
   $('#placeStep').onchange=()=>{draft.placed=true;refreshPlacement()}
+  function customBehavior(){
+    const select=$('#stepBehavior select')
+    return !$('#stepBehavior').hidden&&select&&select.value!=='native'
+  }
+  $('#stepBehavior').onchange=event=>{
+    if(event.target.dataset.setting==='kind')stepOptions()
+  }
+  function stepSettings(p){
+    const op=$('#operation').value
+    $('#stepActions').hidden=$('#stepBehavior').hidden=!!draft.standalone||op==='system'
+    const source=checked($('#stepFields'))[0]||names($('#takes').value)[0]||'request'
+    stepBehavior.show(p?.behavior||{}, {decision:op==='decision',reply:op==='output',source,output:op==='output'?'reply':names($('#gives').value)[0]||source,
+      purpose:$('#purpose').value,described:['model','skill','worker','tool','custom','formula','output'].includes(op)})
+  }
   function stepEditor(key,from,branch='',params={}){
     const item=params.item,p=version.parts[key]||item?.part,op=p?.op||params.op||'custom'
+    $('#stepBehavior').hidden=true
     const choices=placements(from,params.wire,branch,op,params.standalone||params.free)
     draft={key,choices,from,branch,...params}
     if(item)draft.component=collection.find(entry=>entry.design===item)?.id
@@ -247,6 +267,7 @@ export function designer({tour,api,warn,$,el,button,icon,badge,rename,presets,br
     $('#operation').disabled=!!key||!!item||!!params.standalone
     $('#stepName').value=p?.name||''
     $('#purpose').value=p?.purpose||''
+    $('#boxNote').value=p?.note||''
     $('#takes').value=p?.takes||p?.inputs||(op==='filter'?'results':op==='system'||hook(op)?'request':'')
     $('#gives').value=p?.gives||''
     $('#transform').value=p?.action||'trim'
@@ -271,6 +292,9 @@ export function designer({tour,api,warn,$,el,button,icon,badge,rename,presets,br
       pick.value=p.bindings.find(m=>m.to===name)?.from||''
     }
     $('#stepForm .formError').textContent=''
+    stepSettings(p)
+    stepOptions()
+    $('#stepEditor').samples=null
     $('#stepEditor').showModal()
     $(p||params.op?'#stepName':'#operation').focus()
     tour()
@@ -281,6 +305,8 @@ export function designer({tour,api,warn,$,el,button,icon,badge,rename,presets,br
     if(!draft.placed)draft.choices=placements(draft.from,draft.wire,draft.branch,op,draft.free||op==='input')
     if(!$('#inputNames').hidden&&!$('#takes').value)$('#takes').value=op==='filter'?'results':'request'
     refreshPlacement()
+    stepSettings()
+    stepOptions()
   }
   $('#cancelStep').onclick=()=>$('#stepEditor').close()
   $('#stepForm').onsubmit=e=>{
@@ -290,23 +316,31 @@ export function designer({tour,api,warn,$,el,button,icon,badge,rename,presets,br
     const fields=checked($('#stepFields')),name=$('#stepName').value.trim()||($('#stepName').required?'':quick[op][0]),purpose=$('#purpose').value.trim()
     const table=tableFor($('#stepStore').value)
     const fail=message=>{$('#stepForm .formError').textContent=message}
+    const testing=e.submitter===$('#testStep'),copy=e.submitter===$('#copyStep')
+    let behavior
+    try{behavior=stepBehavior.read()}catch(error){return fail(error.message)}
     if(!name)return fail('Give this step a name.')
     if(op==='system'&&!fields.length)return fail('Name the fields this system receives.')
-    if(to&&terminal(op))return fail('A return ends the path. Choose a position after a step.')
+    if(!testing&&!copy&&to&&terminal(op))return fail('A return ends the path. Choose a position after a step.')
     if(op==='input'&&(from||to))return fail('An input starts a path. Choose On its own.')
-    if(op==='decision'&&$('#compare').value==='Custom rule'&&!purpose)return fail('Describe the rule for Yes.')
+    if(!behavior&&op==='decision'&&$('#compare').value==='Custom rule'&&!purpose)return fail('Describe the rule for Yes.')
     if(standalone){
       if(!fields.length)return fail('Name at least one input field.')
       const id='new:'+crypto.randomUUID()
-      version={name,flow:true,component:true,purpose:purpose||name,parts:{},tables:[],links:[]}
+      version={name,flow:true,component:true,note:$('#boxNote').value.trim(),purpose:purpose||name,parts:{},tables:[],links:[]}
       version.parts[id]={x:0,y:0,op:'input',name:'System input',role:'prompt',custom:true,purpose:'Receive fields from the caller.',gives:fields.join(', ')}
       versions.push(version)
       $('#stepEditor').close();showShelf(false);openScope(null,id)
       tour('system')
       return
     }
-    if(!item&&!$('#storeRow').hidden&&!table)return fail('Choose or create a local record type.')
+    if(!behavior&&!item&&!$('#storeRow').hidden&&!table)return fail('Choose or create a local record type.')
     const p={...item?.part,...prev,name,purpose,scope,custom:true,op,role:operations[op][1],original:prev?.original||name}
+    p.note=$('#boxNote').value.trim()
+    p.behavior=behavior
+    if(behavior)delete p.bindings
+    if(behavior&&op==='decision')delete p.rule
+    if(behavior&&hook(op)){delete p.action;delete p.minimum;delete p.field}
     if(!p.purpose)p.purpose=op==='return'?'Return the selected fields to the caller.':name
     if(op!=='input')p.takes=fields.join(', ')
     if(op==='system'&&$('#mapInputs').childElementCount){
@@ -317,7 +351,7 @@ export function designer({tour,api,warn,$,el,button,icon,badge,rename,presets,br
       if(returns.some(f=>!f||f.includes(','))||new Set(returns).size!==returns.length)return fail('Use a distinct name for each returned field.')
       $('#gives').value=returns.join(', ')
     }
-    if(hook(op)){
+    if(hook(op)&&!behavior){
       p.action=op==='filter'?'filter':$('#transform').value
       p.field=$('#transformField').value
       if(p.action==='custom'&&(!purpose||purpose===actionText(prev||item?.part||{})))return fail('Describe your hook.')
@@ -331,9 +365,13 @@ export function designer({tour,api,warn,$,el,button,icon,badge,rename,presets,br
     if(op==='input')p.gives=names($('#gives').value).join(', ')||'request'
     else if(op==='decision'||op==='return'||hook(op))p.gives=fields.join(', ')
     else p.gives=op==='output'?'reply':names($('#gives').value).join(', ')
+    if(behavior?.output){
+      if(op==='output'&&behavior.output!=='reply')return fail('A response must write to reply.')
+      p.gives=[...new Set([...names(p.gives),behavior.output])].join(', ')
+    }
     if(!p.gives)return fail('Choose or name the fields that leave this step.')
-    p.table=$('#storeRow').hidden||item?null:table.id
-    if(op==='decision'){
+    p.table=behavior?null:item?item.part.table:$('#storeRow').hidden?null:table.id
+    if(op==='decision'&&!behavior){
       const rule=p.rule={op:$('#compare').value,left:$('#leftValue').value,right:$('#rightValue').value.trim()}
       if(rule.op!=='Custom rule'&&!rule.left)return fail('Choose an incoming field to test.')
       if(!$('#argument').hidden&&!rule.right)return fail('Enter a comparison value.')
@@ -342,9 +380,17 @@ export function designer({tour,api,warn,$,el,button,icon,badge,rename,presets,br
         if(rule.left===rule.end||rule.startField===rule.endField||!rule.endField||!rule.end)return fail('Select distinct start and end fields for both intervals.')
       }
     }
-    if(op==='write'&&!item){
+    if(op==='write'&&!item&&!behavior){
       p.bindings=[...$('#mapping').querySelectorAll('select')].map((f,i)=>({to:table.fields[i].name,from:f.value}))
       if(p.bindings.some(m=>!m.from))return fail('Choose a value for each saved field.')
+    }
+    if(testing||copy){
+      const part={...p}
+      for(const field of ['x','y','scope','moved'])delete part[field]
+      const single={part,parts:{},links:[],tables:structuredClone((item?.tables||version.tables||[]).filter(t=>t.id===p.table))}
+      if(testing)testBoard(null,single)
+      else saveComponent(null,single)
+      return
     }
     const id=key||'new:'+crypto.randomUUID()
     const siblings=visible().map(k=>version.parts[k])
@@ -367,7 +413,7 @@ export function designer({tour,api,warn,$,el,button,icon,badge,rename,presets,br
     if(split){
       if(split.method===operations[version.parts[to].op]?.[0])split.method=operations[op][0]
       split.b=id
-      split.fields=fields
+      if(!split.behavior)split.fields=fields
     }else if(from)version.links.push({a:from,b:id,branch,fields,method:operations[op][0],timing:'then'})
     if(to)version.links.push({a:id,b:to,branch:op==='decision'?'yes':'',fields:names(p.gives),method:originalMethod&&originalMethod!==split.method?originalMethod:'Continue',timing:'then'})
     if(item)mount(version,item,id)
@@ -425,7 +471,7 @@ export function designer({tour,api,warn,$,el,button,icon,badge,rename,presets,br
         if(!inside.some(id=>version.parts[id].op!=='input'))issue(k,'Build inside')
         else if(!inside.some(id=>['output','return','system'].includes(version.parts[id].op)))issue(k,'Add a response inside')
       }
-      if(hook(p.op)&&incoming(k).length){
+      if(hook(p.op)&&!p.behavior&&incoming(k).length){
         const missing=names(p.gives).filter(name=>!fields.includes(name))
         if(missing.length)issue(k,'Missing input · '+missing.join(', '))
         else if(p.action!=='custom'&&!fields.includes(p.field))issue(k,'Check the action field')
@@ -506,10 +552,11 @@ export function designer({tour,api,warn,$,el,button,icon,badge,rename,presets,br
     if(p){
       const title=el('div','bpTitle')
       title.style.setProperty('--c',colors[category(selected)])
-      title.title=[p.name,p.purpose].filter(Boolean).join(' · ')
+      title.title=[p.name,p.purpose,p.note].filter(Boolean).join(' · ')
       $('#partTitle').textContent=p.name
       title.append(icon(category(selected)),el('strong','',p.name))
-      if(p.op&&!(p.scope&&p.op==='input'))title.append(button('Edit',()=>stepEditor(selected)))
+      if(p.op)title.append(button('Edit',()=>stepEditor(selected)))
+      else if(!p.external)title.append(button('Customize',()=>stepEditor(selected,null,'',{op:({model:'model',skill:'skill',tool:'tool',decision:'decision',formula:'formula',branch:'worker',output:'output'})[category(selected)]||'custom'})))
       panel.append(title)
       if(p.op==='system')panel.append(button('Open inside ›',()=>openScope(selected),'enterBoard'))
       if(p.op==='decision'||category(selected)==='decision'){
@@ -518,7 +565,9 @@ export function designer({tour,api,warn,$,el,button,icon,badge,rename,presets,br
         panel.append(row)
       }else if(!terminal(p.op))panel.append(button('+ Next step',()=>stepEditor(null,selected),'afterStep'))
       const info=$('#partInfo')
+      if(p.behavior)info.append(el('p','',behaviorText(p.behavior).slice(3)))
       if(p.rule||p.purpose)info.append(el('p','',p.rule?ruleText(p):p.purpose))
+      if(p.note)info.append(el('p','','Builder note · '+p.note))
       if(p.takes)info.append(el('p','','Receives · '+p.takes))
       if(p.gives)info.append(el('p','','Returns · '+p.gives))
     }else panel.append(button('+ Add step',()=>stepEditor(null,null),'afterStep'))
@@ -554,8 +603,8 @@ export function designer({tour,api,warn,$,el,button,icon,badge,rename,presets,br
   $('#localOnly').onchange=e=>{version.localOnly=e.target.checked;save()}
   function blueprintText(){
     const rows=['Workspace '+root,'Blueprint '+JSON.stringify(version.name),
-      'Implement the following connected architecture in the selected agent when asked. Keep the normal entry point and the configured local model. Keep changes in this workspace. '+(version.localOnly!==false?'Local only. No external accounts or sending. ':'')+'No demo records. Do not delegate. Use real execution for every board observation.',
-      'An input receives the prompt or the fields passed to its subsystem. Enter the nested board on each subsystem call. A response ends that path and returns to the caller. Decide once per visit. Only follow the matching Yes or No branch plus any unconditional links. A field on a wire is passed unchanged unless an operation transforms it.']
+      'When asked, implement in the existing workspace and preserve its entry point. '+(version.localOnly!==false?'Local only. No external actions. ':'')+'Use real data. Follow matching branches and explicit field mappings.']
+    if(version.note)rows.push('System note · '+JSON.stringify(version.note))
     for(const t of version.tables||[])rows.push('Persistent local '+t.format+' records '+JSON.stringify(t.name)+' — '+t.fields.map(f=>f.name+' ('+f.type+')').join(', ')+'. Preserve across requests and restarts. Confirm writes after commit.')
     const errors=checkDesign()
     if(errors.length)rows.push('Open design questions. Clarify these before implementing: '+errors.map(e=>(e.key?title(e.key)+' — ':'')+e.message).join(' / '))
@@ -564,6 +613,8 @@ export function designer({tour,api,warn,$,el,button,icon,badge,rename,presets,br
       for(const k of parts().filter(k=>(version.parts[k].scope||null)===level)){
         const p=version.parts[k],t=tableFor(p.table)
         rows.push(title(k)+' · '+(operations[p.op]?.[0]||roles[category(k)])+' — '+(p.purpose||p.external||nodes[k]?.doc||''))
+        rows.push('  '+guidance(p).trimStart())
+        if(p.behavior)rows.push('  '+behaviorText(p.behavior))
         if(p.inputMap)rows.push('  System inputs '+p.inputMap.map(m=>m.to+' ← '+m.from).join(', '))
         if(p.outputMap)rows.push('  System returns '+p.outputMap.map(m=>m.from+' → '+m.to).join(', '))
         if(actionText(p))rows.push('  Action '+actionText(p))
@@ -572,11 +623,10 @@ export function designer({tour,api,warn,$,el,button,icon,badge,rename,presets,br
         if(p.rule)rows.push('  Yes exactly when: '+ruleText(p))
         if(p.bindings)rows.push('  Write '+p.bindings.map(m=>m.to+' ← '+m.from).join(', '))
         if(p.gives)rows.push('  Returns '+p.gives)
-        if(p.custom)rows.push('  # vyb: '+category(k)+' | '+p.name.replace(/[|\n]/g,' ')+' | '+(p.purpose||'').replace(/[|\n]/g,' '))
-        for(const e of outgoing(k))rows.push('  → '+title(e.b)+' · '+wireName(e)+' · '+actions[e.timing]+(e.condition?' When '+e.condition+'.':'')+' Pass '+(e.fields?.join(', ')||p.gives||'result')+'. '+(e.note||''))
+        if(p.custom)rows.push('  '+boxTag(p,category(k)))
+        for(const e of outgoing(k))rows.push('  [W'+(version.links.indexOf(e)+1)+'] '+title(k)+' → '+title(e.b)+' · '+wireName(e)+' · '+actions[e.timing]+(e.condition?' When '+e.condition+'.':'')+' Pass '+(e.fields?.join(', ')||p.gives||'result')+'. '+behaviorText(e.behavior)+guidance(e)+'\n    '+wireTag(e))
       }
     }
-    rows.push('Put the supplied labels above the real functions, assignments or multiline if statements. Preserve the exact roles, data, decisions and outcomes. For a build, check read-only behavior and leave all user-data writes for the user to test. Report anything unverified.')
     return rows.join('\n')
   }
   $('#downloadDesign').onclick=()=>{
@@ -612,7 +662,24 @@ export function designer({tour,api,warn,$,el,button,icon,badge,rename,presets,br
       alert('Cannot open design. '+error.message)
     }finally{event.target.value=''}
   }
+  function handoff(){
+    const key=k=>'C'+(parts().indexOf(k)+1)
+    return {
+      name:version.name, note:version.note||'', localOnly:version.localOnly!==false,
+      tables:version.tables||[], issues:checkDesign().map(e=>({component:e.key?key(e.key):null,message:e.message})),
+      boxes:parts().map(k=>{
+        const {x,y,moved,original,scope,...p}=version.parts[k]
+        return {...p,id:key(k),scope:scope?key(scope):null,role:category(k),source:nodes[k]?k:null,meaning:explain(p),readerLabel:p.custom?boxTag(p,category(k)):null}
+      }),
+      wires:version.links.map((e,i)=>({...e,id:'W'+(i+1),a:key(e.a),b:key(e.b),meaning:explain(e),execution:actions[e.timing],readerLabel:wireTag(e)}))
+    }
+  }
   function describe() {
+    const text=designDescription()
+    if(![...Object.values(version.parts),...version.links].some(p=>p.behavior))return text
+    return text+'\nUse the exact behaviors.py implementation via install_behavior_runtime if available, otherwise copy '+JSON.stringify(runtime||'garage/behaviors.py')+' into the workspace without overwriting edits. Call behaviors.apply(config, fields)["value"] and map the output as specified.'
+  }
+  function designDescription() {
     if(version.flow)return blueprintText()
     const rows=['Workspace '+root,'Design '+JSON.stringify(version.name),
       'This design is a proposal. Use the current source as the authority. Placement and display names are descriptive. Do not rename existing code based on a label.',
@@ -620,8 +687,10 @@ export function designer({tour,api,warn,$,el,button,icon,badge,rename,presets,br
     if(parts().some(k=>nodes[k]?.library)) rows.push('Read-only source @habitus/ = '+libraryRoot+'/src/. Availability does not imply integration.')
     for(const key of parts()) {
       const p=version.parts[key], n=nodes[key]
-      rows.push('- [C'+(parts().indexOf(key)+1)+'] '+short(key)+' ('+roles[category(key)]+') = '+(p.external?p.external:p.custom?'proposed new component':n?n.name+' in '+n.path+' at line '+n.line:'unresolved reference '+key))
+      rows.push('- [C'+(parts().indexOf(key)+1)+'] '+short(key)+' ('+roles[category(key)]+') = '+(p.external?p.external:n?n.name+' in '+n.path+' at line '+n.line:p.custom?'proposed new component':'unresolved reference '+key))
       if(p.scope)rows.push('  Inside '+title(p.scope))
+      if(p.op||p.note)rows.push('  '+guidance(p).trimStart())
+      if(p.behavior)rows.push('  '+behaviorText(p.behavior))
       if(actionText(p))rows.push('  Action '+actionText(p))
       if(p.inputMap)rows.push('  System inputs '+p.inputMap.map(m=>m.to+' ← '+m.from).join(', '))
       if(p.outputMap)rows.push('  System returns '+p.outputMap.map(m=>m.from+' → '+m.to).join(', '))
@@ -645,9 +714,11 @@ export function designer({tour,api,warn,$,el,button,icon,badge,rename,presets,br
     rows.push('Existing connections in view (source references, not execution evidence)')
     for(const e of current) rows.push('- '+title(e.a)+' → '+title(e.b)+' via '+e.caption+(e.exported?' (n8n export only)':' ('+(e.source||nodes[e.a].path+':'+e.line)+')'))
     rows.push('Requested changes')
-    for(const key of parts()) if(version.parts[key].custom) rows.push('- Add component '+JSON.stringify(short(key))+'.')
+    for(const key of parts())if(version.parts[key].custom){
+      rows.push(nodes[key]?'- Customize '+key+' as '+JSON.stringify(short(key))+'.':'- Add component '+JSON.stringify(short(key))+'.')
+    }
     for(const e of version.links) {
-      rows.push('- Add '+JSON.stringify(e.method)+' from '+title(e.a)+' to '+title(e.b)+'. '+(branchName(e)?'Only when '+title(e.a)+' answers '+branchName(e)+'. ':'')+actions[e.timing]+(e.fields?' Pass '+e.fields.join(', ')+'.':'')+(e.condition?' Only when '+e.condition+'.':'')+(e.note?' '+e.note:''))
+      rows.push('- [W'+(version.links.indexOf(e)+1)+'] Add '+JSON.stringify(e.method)+' from '+title(e.a)+' to '+title(e.b)+'. '+(branchName(e)?'Only when '+title(e.a)+' answers '+branchName(e)+'. ':'')+actions[e.timing]+(e.fields?' Pass '+e.fields.join(', ')+'.':'')+(e.condition?' Only when '+e.condition+'.':'')+behaviorText(e.behavior)+guidance(e)+'\n    '+wireTag(e))
     }
     if (!version.links.length && !parts().some(k=>version.parts[k].custom)) rows.push('- No new connections or components proposed.')
     rows.push('Preserve existing behavior outside the requested changes. Follow the user message for whether to discuss or implement.')
@@ -727,7 +798,10 @@ export function designer({tour,api,warn,$,el,button,icon,badge,rename,presets,br
   }
   function save(){
     $('#attachment').textContent='Design attached · '+version.name+' · Review text'
-    book.selection[viewName]=versions.indexOf(version)
+    const index=versions.indexOf(version)
+    book.selection[viewName]=index
+    // Links live outside the drafts so duplicating or exporting one never copies its connection.
+    if(book.mcp?.[index])book.mcp[index].blueprint=handoff()
     if(!writing)writing=Promise.resolve().then(flush).catch(e=>status('Unsaved · Retry',e.message)).finally(()=>{writing=null})
   }
   saved.onclick=()=>saved.textContent.startsWith('Sync')?sync():save()
@@ -757,6 +831,7 @@ export function designer({tour,api,warn,$,el,button,icon,badge,rename,presets,br
   }
   function select(k) {
     selected=k
+    paletteState()
     if(!$('#shelf').hidden)drawShelf()
     for(const card of document.querySelectorAll('.part')) card.classList.toggle('selected',card.dataset.key===k)
     const panel=$('#selection')
@@ -814,10 +889,14 @@ export function designer({tour,api,warn,$,el,button,icon,badge,rename,presets,br
     fieldPills($('#wireFields'),fields,fields)
   }
   $('#from').onchange=()=>showAnswers()
-  function edit(a,b,index=-1) {
+  function wireSettings(config){
+    const source=checked($('#wireFields'))[0]||'request'
+    wireBehavior.show(config||{kind:ranking($('#method').value)}, {wire:true,source})
+  }
+  function edit(a,b,index=-1,copy=null) {
     $('#connectionList').close()
     editing=index
-    const e=version.links[index]
+    const e=copy||version.links[index]
     for(const id of ['#from','#to']) {
       const select=$(id)
       select.replaceChildren(...visible().map(k=>new Option(short(k)+(version.parts[k].custom?' · new':' · '+k),k)))
@@ -829,7 +908,18 @@ export function designer({tour,api,warn,$,el,button,icon,badge,rename,presets,br
     $('#timing').value=e?.timing||'then'
     $('#condition').value=e?.condition||''
     $('#note').value=e?.note||''
-    $('#removeLink').hidden=!e
+    $('#removeLink').hidden=index<0
+    $('#wireError').textContent=''
+    wireSettings(e&&Object.hasOwn(e,'behavior')?e.behavior||{kind:'native'}:null)
+    $('#method').onchange=()=>{
+      const next=ranking($('#method').value),select=$('#wireBehavior select')
+      if(next!=='native'&&next!==select.value){
+        select.value=next
+        select.dispatchEvent(new Event('change'))
+      }
+    }
+    $('#condition').placeholder='Optional numeric test, e.g. score >= 0.48'
+    $('#wireDialog').samples=null
     $('#wireDialog').showModal()
     $('#method').focus()
   }
@@ -843,15 +933,30 @@ export function designer({tour,api,warn,$,el,button,icon,badge,rename,presets,br
     version.links.splice(editing,1)
     $('#wireDialog').close();render(false)
   }
-  $('#wireForm').onsubmit=event=>{
-    event.preventDefault()
+  function commitWire(action){
+    const fail=message=>{$('#wireError').textContent=message}
     const edge={branch:$('#branch').value,a:$('#from').value,b:$('#to').value,method:$('#method').value.trim(),timing:$('#timing').value,condition:$('#condition').value.trim(),note:$('#note').value.trim()}
-    if($('#wireFields').childElementCount)edge.fields=checked($('#wireFields'))
-    if(!edge.method || edge.a===edge.b) {alert('Select two different components and enter a method.');return}
-    if(editing<0) version.links.push(edge)
+    if($('#wireFields').childElementCount){
+      edge.fields=checked($('#wireFields'))
+      if(!edge.fields.length)return fail('Choose at least one field to pass.')
+    }
+    if(!edge.method||edge.a===edge.b)return fail('Select two different components and enter a method.')
+    try{edge.behavior=wireBehavior.read()}catch(error){return fail(error.message)}
+    if(action){
+      const takes=edge.fields||names(version.parts[edge.a].gives)
+      delete edge.a;delete edge.b
+      const item={part:{op:'wire',name:edge.method,takes:takes.join(', ')},wire:edge,parts:{},links:[],tables:[]}
+      if(action==='test')testBoard(null,item)
+      else saveComponent(null,item)
+      return
+    }
+    if(editing<0)version.links.push(edge)
     else version.links[editing]=edge
     $('#wireDialog').close();render(false)
   }
+  $('#testWire').onclick=()=>commitWire('test')
+  $('#copyWire').onclick=()=>commitWire('copy')
+  $('#wireForm').onsubmit=event=>{event.preventDefault();commitWire()}
   $('#connect').onclick=()=>{
     const a=selected||visible()[0]
     edit(a,visible().find(k=>k!==a))
@@ -941,14 +1046,18 @@ export function designer({tour,api,warn,$,el,button,icon,badge,rename,presets,br
       const path=svg('path',{d,'class':'wire'})
       const arrow=svg('path',{d:vertical?'M'+(x2-5)+' '+(y2-dir*18)+' l5 '+(dir*10)+' 5 '+(-dir*10)+'z':
         'M'+(x2-dir*18)+' '+(y2-5)+' l'+(dir*10)+' 5 '+(-dir*10)+' 5z',fill:'var(--c)'})
+      // Keep the two decision labels on opposite sides of horizontal branches.
+      const labelY=vertical?(proposal?4:8):(e.branch==='no'?21:-16)-offset*.75
       const text=svg('text',{'text-anchor':'middle',x:vertical?(x1+x2)/2+offset*.75:(x1+x2)/2,
-        y:(y1+y2)/2-(vertical?(proposal?-4:-8):offset*.75+16)})
+        y:(y1+y2)/2+labelY})
       text.textContent=proposal?wireName(e)+(e.timing==='parallel'?' ∥':e.timing==='fallback'?' ?':''):e.caption
       const hint=svg('title',{})
       hint.textContent=short(e.a)+' → '+short(e.b)+' · '+(proposal?wireName(e)+' · '+actions[e.timing]+(e.condition?' When '+e.condition:''):'Source · '+e.caption)
+      if(proposal&&e.note)hint.textContent+='\nBuilder note · '+e.note
       g.append(hint,path,arrow,text)
       if(proposal){
         g.dataset.index=i
+        g.style.setProperty('--c',wireColor(e))
         g.prepend(svg('path',{d,'class':'dropPath'}))
         g.onclick=()=>edit(e.a,e.b,i)
       }
@@ -1014,7 +1123,7 @@ export function designer({tour,api,warn,$,el,button,icon,badge,rename,presets,br
       const n={...nodes[key],role:category(key),color:colors[category(key)]}
       const card=button('',()=>select(key),'node part')
       card.dataset.key=key
-      card.title=short(key)+' · '+title(key)+' · Drag to move, or start at a port to connect'
+      card.title=short(key)+' · '+title(key)+' · Drag to move, or start at a port to connect'+(p.note?'\nBuilder note · '+p.note:'')
       card.style.setProperty('--c',n.color)
       const pt=positionCard(card,p)
       const desc=el('span')
@@ -1028,7 +1137,7 @@ export function designer({tour,api,warn,$,el,button,icon,badge,rename,presets,br
         enter.onclick=e=>{e.stopPropagation();openScope(key)}
         card.ondblclick=()=>openScope(key)
       }
-      else if(p.op&&!(p.scope&&p.op==='input'))card.ondblclick=()=>stepEditor(key)
+      else if(p.op)card.ondblclick=()=>stepEditor(key)
       plane.append(card)
       left=Math.min(left,pt.x);right=Math.max(right,pt.x+184);top=Math.min(top,pt.y);bottom=Math.max(bottom,pt.y+76+raised(p))
     }
@@ -1067,22 +1176,84 @@ export function designer({tour,api,warn,$,el,button,icon,badge,rename,presets,br
     }
     scope=version.parts[key].scope||null;selected=key;$('#part').value='';render()
   }
-  let collection=[],libraryError='',requestNumber=0
+  const sessionKey='vybspace.palette'
+  let temporary=JSON.parse(sessionStorage.getItem(sessionKey)||'[]')
+  let collection=[],libraryError='',requestNumber=0,runtime
+  function useWire(wire,target,index){
+    const keys=visible(),prior=version.links[index]
+    if(keys.length<2)return alert('Add two boxes first.')
+    const a=prior?.a||[selected,...keys].find(k=>k&&k!==target&&keys.includes(k)&&(!wire.branch||category(k)==='decision'))
+    if(!a||wire.branch&&category(a)!=='decision')return alert('This wire needs a decision as its starting box.')
+    const b=prior?.b||target||keys.find(k=>k!==a)
+    const copy=structuredClone(wire)
+    const available=names(version.parts[a].gives)
+    if(copy.fields?.some(f=>!available.includes(f)))delete copy.fields
+    edit(a,b,index,copy)
+    if(!copy.fields&&wire.fields?.length)$('#wireError').textContent='This source has different fields. Review the field names before saving.'
+  }
+  function myPalette(mine){
+    $('#stockTab').setAttribute('aria-pressed',String(!mine))
+    $('#mineTab').setAttribute('aria-pressed',String(mine))
+    $('#stockPalette').hidden=mine
+    $('#myPalette').hidden=!mine
+    if(mine)drawMine()
+  }
+  $('#stockTab').onclick=()=>myPalette(false)
+  $('#mineTab').onclick=()=>{myPalette(true);refreshLibrary()}
+  $('#labSystem').onclick=()=>$('#newSystem').click()
+  function componentButton(box,item){
+    const {wire,part}=item
+    const b=button('',()=>wire?useWire(wire):stepEditor(null,selected,'',{op:part.op,item,free:part.op==='input'}),'swatch')
+    b.style.setProperty('--c',wire?wireColor(wire):colors[part.role])
+    b.append(wire?el('i','wireSample'):icon(part.role),el('span','',part.name))
+    b.title=wire?wireName(wire)+' · '+actions[wire.timing]:part.purpose||part.name
+    draggable(b,wire?{savedWire:wire}:{op:part.op,item,free:part.op==='input'})
+    box.append(b)
+    return b
+  }
+  function drawMine(){
+    const box=$('#myPalette')
+    box.replaceChildren(el('p','','Drag a copy onto the board or click to configure it. Edits leave the original intact.'))
+    for(const [title,entries] of [['Temporary · this tab',temporary],['My components',collection]]){
+      box.append(el('h3','',title))
+      if(!entries.length)box.append(el('p','','Choose Save a copy in a box or wire editor, or Save system on a subsystem board.'))
+      for(const {id,design} of entries){
+        const row=el('div','row')
+        componentButton(row,design)
+        const test=button('Test',()=>testBoard(null,design),'testCopy')
+        test.title='Test '+design.part.name+' without placing it'
+        row.append(test)
+        const remove=button('×',async()=>{
+          if(!confirm('Remove this copy from '+title+'?'))return
+          if(entries===temporary){
+            temporary=temporary.filter(e=>e.id!==id)
+            sessionStorage.setItem(sessionKey,JSON.stringify(temporary))
+            drawMine()
+          }else await refreshLibrary({remove:id})
+        })
+        remove.title='Remove '+design.part.name
+        row.append(remove);box.append(row)
+      }
+    }
+    if(libraryError)box.append(el('p','formError',libraryError))
+  }
   async function refreshLibrary(data={}){
     const n=++requestNumber
     try{
       const result=await api('components',data)
       if(n!==requestNumber)return
-      collection=result.items
+      collection=result.items;runtime=result.runtime
       libraryError=''
     }catch(e){libraryError='Could not access My components. '+e.message}
     if(!$('#shelf').hidden)drawShelf()
+    if(!$('#myPalette').hidden)drawMine()
   }
-  function saveComponent(key){
+  function saveComponent(key,preview){
     const dialog=$('#saveComponent')
     try{
-      const item=snapshot(version,key)
+      const item=preview||snapshot(version,key)
       $('#libraryName').value=item.part.name
+      $('#libraryTarget').value='saved'
       $('#shelfError').textContent=''
       $('#publishForm').onsubmit=async e=>{
         e.preventDefault()
@@ -1090,10 +1261,21 @@ export function designer({tour,api,warn,$,el,button,icon,badge,rename,presets,br
         if(!name)return
         item.part.name=name
         $('#publish').disabled=true
-        await refreshLibrary({save:item})
+        const session=$('#libraryTarget').value==='session'
+        if(session){
+          const next=[{id:crypto.randomUUID(),design:item},...temporary]
+          try{
+            sessionStorage.setItem(sessionKey,JSON.stringify(next))
+            temporary=next
+            libraryError=''
+          }catch(error){libraryError=error.message}
+        }else await refreshLibrary({save:item})
         $('#publish').disabled=false
         if(libraryError){$('#shelfError').textContent=libraryError;return}
         dialog.close()
+        if(!$('#palette').hidden||session||preview)myPalette(true)
+        if(session||preview)$('#paletteTab').click()
+        if(preview||session)return
         showShelf(true)
         $('#partGroup').value='saved';drawShelf()
         tour('publish',collection[0].id)
@@ -1142,9 +1324,9 @@ export function designer({tour,api,warn,$,el,button,icon,badge,rename,presets,br
       })
     }
   }
-  function testBoard(key){
+  function testBoard(key,preview){
     let item
-    try{item=snapshot(version,key)}catch(e){alert(e.message);return}
+    try{item=preview||snapshot(version,key)}catch(e){alert(e.message);return}
     const result=$('#testResult'),trace=$('#testTrace'),box=$('#testData')
     result.textContent=''
     box.replaceChildren();trace.replaceChildren()
@@ -1158,27 +1340,82 @@ export function designer({tour,api,warn,$,el,button,icon,badge,rename,presets,br
       }
       scored.add(name)
     }
-    const inputs=names(item.part.takes).map(name=>[name,sampleField(box,name,scored.has(name))])
-    $('#testForm').onsubmit=e=>{
+    const config=item.wire?.behavior||item.part.behavior
+    const fields=new Set(names(item.part.takes))
+    if(preview){
+      if(config&&!['formula','template'].includes(config.kind))fields.add(config.source)
+      if(config?.documentField)fields.add(config.documentField)
+      if(config?.kind==='filter')scored.add(config.source)
+      if(item.part.op==='filter')scored.add(item.part.field)
+      if(item.part.op==='input')for(const key of names(item.part.gives))fields.add(key)
+      if(!fields.size)fields.add('request')
+    }
+    $('#testAnswerBox').hidden=!item.wire?.branch
+    $('#testAnswer').value=item.wire?.branch||'yes'
+    $('#testGuide').textContent='Draft test · Your agent files stay unchanged. Records start empty and last for this test only. Model actions send input to Ollama.'+
+      (item.wire?' Testing this wire alone checks routing and fields. Check timing in a system.':'')
+    const inputs=[...fields].map(name=>[name,sampleField(box,name,scored.has(name))])
+    const editor=$('#wireDialog').open?$('#wireDialog'):$('#stepEditor').open?$('#stepEditor'):null
+    const samples=editor?.samples
+    for(const [i,name] of [...fields].entries()){
+      const field=box.children[i]?.querySelector('textarea')
+      if(field&&samples&&Object.hasOwn(samples,name))field.value=samples[name]
+    }
+    $('#testForm').oninput=()=>{
+      trace.replaceChildren();result.textContent=''
+    }
+    $('#testForm').onsubmit=async e=>{
       e.preventDefault()
       trace.replaceChildren()
       result.className='formError'
+      result.textContent='Running…'
+      $('#runTest').disabled=true
+      $('#closeTest').disabled=true
+      $('#trySystem').oncancel=e=>e.preventDefault()
       try{
         const data=Object.fromEntries(inputs.map(([name,read])=>[name,read()]))
-        const output=testSystem(item,data,(id,p,branch,values)=>{
+        if(editor)editor.samples=Object.fromEntries([...fields].map((name,i)=>[name,box.children[i]?.querySelector('textarea')?.value||'']))
+        const output=await testSystem(item,data,(id,p,branch,values,evidence)=>{
           const row=el('details'),summary=el('summary','',p.name+(branch?' → '+branchName({branch}):''))
           const inspect=button('Show on board',()=>{
             $('#trySystem').close()
             openScope(version.parts[id].scope||null,id)
           })
           inspect.type='button'
-          row.append(summary,el('pre','',JSON.stringify(values,null,2)),inspect)
+          row.append(summary)
+          if(Array.isArray(evidence)){
+            row.open=true
+            summary.textContent+=' · '+evidence.filter(d=>d.kept).length+' of '+evidence.length+' kept'
+            for(const doc of evidence){
+              const score=el('div','labScore')
+              score.append(el('strong','',doc.kept?'Kept':'Cut'),el('span','',doc.text),el('b','',String(Number(doc.score.toPrecision(6)))))
+              score.dataset.kept=doc.kept
+              row.append(score)
+            }
+          }
+          const raw=el('pre','',JSON.stringify(evidence?{values,evidence}:values,null,2))
+          if(evidence){
+            const details=el('details')
+            details.append(el('summary','','Exact values and calculations'),raw)
+            row.append(details)
+          }else row.append(raw)
+          if(id&&!preview)row.append(inspect)
           trace.append(row)
-        })
+        },api,$('#testAnswer').value)
         result.className='passed'
-        result.textContent='Returned\n'+JSON.stringify(output,null,2)
+        const returned=output.fields&&typeof output.fields==='object'?output.fields:output
+        const lines=Object.entries(returned).map(([key,v])=>key+'  ·  '+(Array.isArray(v)?v.length+' items':v&&typeof v==='object'?JSON.stringify(v):String(v)))
+        result.textContent=(item.wire&&output.route?output.route+' · '+item.wire.method:'Returned')+'\n'+lines.join('\n')
+        const raw=el('details')
+        raw.append(el('summary','','Full result'),el('pre','',JSON.stringify(output,null,2)))
+        result.append(raw)
         if(typeof data.request==='string'&&output.request===data.request.toLowerCase())tour('test')
       }catch(e){result.textContent='Stopped · '+e.message}
+      finally{
+        $('#runTest').disabled=$('#closeTest').disabled=false
+        $('#trySystem').oncancel=null
+        if(!trace.querySelector('.labScore'))result.scrollIntoView({block:'nearest'})
+      }
     }
     $('#trySystem').showModal()
   }
@@ -1237,6 +1474,87 @@ export function designer({tour,api,warn,$,el,button,icon,badge,rename,presets,br
     hover=payload=null
   }
   let shelfPage=0
+  // Use the same operations and link fields as the step and connection editors.
+  const wirePresets={
+    then:['Continue','#ffcc7d',actions.then,{timing:'then'}],
+    parallel:['Parallel','#68caff',actions.parallel,{timing:'parallel'}],
+    fallback:['Fallback','#ffa078',actions.fallback,{timing:'fallback'}],
+    custom:['Custom','#ffcc7d','Name a connection and choose how it runs.',{}],
+    yes:['Yes','#78e997','Follow the Yes branch of a decision.',{branch:'yes'}],
+    no:['No','#ff787e','Follow the No branch of a decision.',{branch:'no'}],
+    tfidf:['TF-IDF',colors.formula,'Rank by word importance across documents.',{method:'TF-IDF'}],
+    bm25:['BM25',colors.formula,'Rank by word matches and document length.',{method:'BM25'}]
+  }
+  function wireColor(edge){
+    const kind=edge.branch||(edge.timing==='parallel'||edge.timing==='fallback'?edge.timing:
+      edge.behavior?.kind==='bm25'||edge.behavior?.kind==='tfidf'?edge.behavior.kind:ranking(edge.method))
+    return (wirePresets[kind]||wirePresets.then)[1]
+  }
+  function paletteTile(group,label,detail,color,symbol,params,click){
+    const b=button('',click,'swatch')
+    b.style.setProperty('--c',color)
+    b.title=detail
+    b.append(symbol,el('span','',label))
+    draggable(b,params)
+    $(group).append(b)
+    return b
+  }
+  for(const op of ['input','model','system','custom','decision','formula','read','write','filter','skill','tool','worker','before','after','return','output']){
+    const role=operations[op][1],params={op,free:op==='input'}
+    const b=paletteTile('#boxChoices',quick[op][0],quick[op][1],colors[role],icon(role,17),params,
+      ()=>stepEditor(null,selected,'',params))
+    b.dataset.op=op
+  }
+  for(const [key,[label,color,detail]] of Object.entries(wirePresets)){
+    const arrow=el('i','wireSample')
+    arrow.setAttribute('aria-hidden','true')
+    const b=paletteTile('#wireChoices',label,detail,color,arrow,{preset:key},()=>paletteWire(key))
+    b.dataset.preset=key
+  }
+  function paletteState(){
+    const keys=visible(),enough=keys.length>=2
+    const decision=keys.some(k=>category(k)==='decision')
+    $('#wireHelp').textContent=!enough?'Add two boxes to connect them.':selected?
+      'From “'+short(selected)+'” → drag to another box or click to pick both ends.':
+      'Select a starting box, then drag a wire to its destination. Or click a wire to choose both ends.'
+    for(const b of $('#wireChoices').children){
+      const preset=wirePresets[b.dataset.preset],needsDecision=preset[3].branch&&!decision
+      b.disabled=!enough||!!needsDecision
+      b.draggable=!b.disabled
+      b.title=needsDecision?'Add a decision to use this branch.':preset[2]
+    }
+  }
+  function paletteWire(key,target,index){
+    const [label,,,preset]=wirePresets[key]
+    const existing=version.links[index]
+    const keys=visible()
+    if(target&&target===selected){
+      $('#wireHelp').textContent='That’s the starting box. Drop on another box or click a wire to pick both ends.'
+      return
+    }
+    const source=existing?.a||selected||keys.find(k=>k!==target)
+    const a=preset.branch&&category(source)!=='decision'?keys.find(k=>category(k)==='decision'&&k!==target):source
+    if(!a||existing&&a!==existing.a){
+      $('#wireHelp').textContent='Yes and No wires must start at a decision. Choose a different destination.'
+      return
+    }
+    const b=existing?.b||target||keys.find(k=>k!==a)
+    edit(a,b,index)
+    if(preset.branch)$('#branch').value=preset.branch
+    if(preset.timing){
+      $('#timing').value=preset.timing
+      if(existing&&existing.method===wirePresets[existing.timing]?.[0])$('#method').value=label
+    }
+    if(preset.method)$('#method').value=preset.method
+    else if(!existing&&key!=='custom')$('#method').value=preset.branch?'Continue':label
+    if(preset.method){
+      const select=$('#wireBehavior select')
+      select.value=ranking(preset.method)
+      select.dispatchEvent(new Event('change'))
+    }
+    $('#method').select()
+  }
+
   function drawShelf(){
     const term=$('#findComponent').value.trim().toLowerCase(),group=$('#partGroup').value
     const box=$('#myParts'),items=[]
@@ -1247,6 +1565,10 @@ export function designer({tour,api,warn,$,el,button,icon,badge,rename,presets,br
     }
     for(const {id,design} of collection){
       const p=design.part
+      if(design.wire){
+        tile('saved',p.name,'Wire · '+wireName(design.wire),{savedWire:design.wire},id)
+        continue
+      }
       const detail=p.op==='system'?Object.keys(design.parts).length+' steps · '+p.takes:operations[p.op][0]+' · '+p.purpose
       tile('saved',p.name,detail,{op:p.op,item:design},id)
     }
@@ -1262,11 +1584,11 @@ export function designer({tour,api,warn,$,el,button,icon,badge,rename,presets,br
     $('#laterParts').disabled=shelfPage===pages-1
     box.replaceChildren()
     for(const {name,detail,params,id} of items.slice(shelfPage*count,(shelfPage+1)*count)){
-      const role=operations[params.op][1]
-      const b=button('',()=>stepEditor(null,selected,'',params),'tile'),text=el('span')
-      b.style.setProperty('--c',colors[role])
+      const role=operations[params.op]?.[1]||'engine'
+      const b=button('',()=>params.savedWire?useWire(params.savedWire):stepEditor(null,selected,'',params),'tile'),text=el('span')
+      b.style.setProperty('--c',params.savedWire?wireColor(params.savedWire):colors[role])
       text.append(el('strong','',name),el('small','',detail))
-      b.append(icon(role,18),text)
+      b.append(params.savedWire?el('i','wireSample'):icon(role,18),text)
       b.title=name+' · '+detail+' · Drag onto a card, wire or grid'
       draggable(b,params)
       const row=el('div','row')
@@ -1303,8 +1625,10 @@ export function designer({tour,api,warn,$,el,button,icon,badge,rename,presets,br
     e.preventDefault()
     const params=payload,pos=point(e),target=e.target.closest('.part')?.dataset.key,wire=e.target.closest('.proposed')?.dataset.index
     clearDrag()
-    const free=!target&&wire==null
-    stepEditor(null,target,'',{...params,wire:wire==null?null:Number(wire),free,pos:free?pos:null,alt:e.altKey})
+    if(params.savedWire)return useWire(params.savedWire,target,wire==null?undefined:Number(wire))
+    if(params.preset)return paletteWire(params.preset,target,wire==null?undefined:Number(wire))
+    const free=params.free||(!target&&wire==null)
+    stepEditor(null,target,'',{...params,wire:free||wire==null?null:Number(wire),free,pos:free?pos:null,alt:e.altKey})
   }
   $('#addPart').onclick=()=>add()
   $('#part').onkeydown=e=>{if(e.key==='Enter')add()}
@@ -1348,6 +1672,10 @@ export function designer({tour,api,warn,$,el,button,icon,badge,rename,presets,br
   $('#review').onclick=$('#attachment').onclick=()=>{
     chat()
     $('#briefText').textContent=briefText()
+    $('#connectMcp').hidden=!active
+    $('#briefHelp').textContent=active?'Connect your own coding agent over MCP or send this description in Builder.':'The in-app builder receives this board text with your message.'
+    $('#checkSource').hidden=!active
+    $('#checkReport').hidden=true
     $('#implement').hidden=!active||!version?.flow
     if(active&&version.flow){
       const count=checkDesign().length
@@ -1356,6 +1684,52 @@ export function designer({tour,api,warn,$,el,button,icon,badge,rename,presets,br
     }
     $('#copy').textContent='Copy text'
     $('#brief').showModal()
+  }
+  async function connectMcp(connect){
+    const status=$('#mcpStatus'),dialog=$('#mcpDialog')
+    if(!dialog.open)dialog.showModal()
+    $('#mcpSetup').hidden=true
+    $('#mcpConfig').textContent=''
+    $('#copyMcp').textContent='Copy configuration'
+    status.textContent='Saving workspace…'
+    try{
+      await writing
+      const index=versions.indexOf(version)
+      book.mcp??={}
+      if(connect)book.mcp[index]??={id:crypto.randomUUID()}
+      else delete book.mcp[index]
+      const id=book.mcp[index]?.id
+      save()
+      await writing
+      if(encode(book)!==baseline||book.mcp?.[versions.indexOf(version)]?.id!==id)
+        throw Error('The workspace changed or could not be saved. Check your draft and try again.')
+      if(!connect){
+        status.textContent='Disconnected. The old configuration can no longer read this design through MCP.'
+        return
+      }
+      const config=await api('mcp-config',{id})
+      status.textContent='Linked to “'+version.name+'”. Your agent reads the latest saved version of this design, even when VybSpace is closed. Switching drafts leaves this link in place.'
+      $('#mcpConfig').textContent=JSON.stringify(config,null,2)
+      $('#mcpSetup').hidden=false
+    }catch(e){status.textContent=e.message}
+  }
+  $('#connectMcp').onclick=()=>connectMcp(true)
+  $('#disconnectMcp').onclick=()=>connectMcp(false)
+  $('#closeMcp').onclick=()=>$('#mcpDialog').close()
+  $('#copyMcp').onclick=async()=>{
+    const box=$('#mcpConfig')
+    try{await navigator.clipboard.writeText(box.textContent);$('#copyMcp').textContent='Copied'}
+    catch{window.getSelection().selectAllChildren(box);$('#copyMcp').textContent='Press Ctrl+C'}
+  }
+  $('#checkSource').onclick=async()=>{
+    const output=$('#checkReport')
+    output.hidden=false
+    output.textContent='Reading workspace source…'
+    try{
+      const result=await api('reader-check',{blueprint:handoff()})
+      output.textContent=result.summary+'\n'+result.findings.join('\n')
+      output.scrollIntoView({block:'nearest'})
+    }catch(e){output.textContent=e.message}
   }
   $('#copy').onclick=async()=>{
     try {await navigator.clipboard.writeText(briefText());$('#copy').textContent='Copied'}
@@ -1461,6 +1835,7 @@ export function designer({tour,api,warn,$,el,button,icon,badge,rename,presets,br
     } catch(e){warn('Could not open designs. '+e.message);return false}
     finally{opening=false}
     viewName=name
+    refreshLibrary()
     active=true
     scope=null;selected=null
     const origin=JSON.stringify([name,...positions.keys()])
@@ -1487,5 +1862,5 @@ export function designer({tour,api,warn,$,el,button,icon,badge,rename,presets,br
     tour()
     return true
   }
-  return {open,update,sync,render,describe,get active(){return active}}
+  return {open,update,sync,render,describe,handoff,get active(){return active}}
 }

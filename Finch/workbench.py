@@ -24,6 +24,16 @@ SPECS = {
     'run_command': ('Run a command in the project. Quote arguments with spaces. No pipes or shell operators. Use the project Python for tests.', ['command'])
 }
 READ = {'list_files','read_file','search'}
+if os.environ.get('VYB_READER') and os.environ.get('VYB_BLUEPRINT'):
+    SPECS['install_behavior_runtime']=('Install the tested behaviors.py in this workspace for a requested build. Never overwrites changes.',[])
+    for name,description in {
+        'vyb_blueprint':'Read the design and scoped notes attached to this turn.',
+        'vyb_skill':'Read the guide to implementing a VybSpace design in Python.',
+        'vyb_check':'Check the current workspace with the actual VybSpace source reader.',
+        'vyb_runtime':'Read the Python implementation of configured actions.'
+    }.items():
+        SPECS[name]=(description,[])
+        READ.add(name)
 
 
 def available():
@@ -108,6 +118,17 @@ def save(path,text,original=None):
 def execute(name,args):
     if name not in available() or set(args)!=set(SPECS[name][1]) or any(type(v)!=str for v in args.values()):
         raise ValueError('Unavailable tool or incorrect arguments for '+name)
+    if name=='install_behavior_runtime':
+        path=local('behaviors.py')
+        text=Path(os.environ['VYB_READER']).with_name('behaviors.py').read_text()
+        if path.exists():
+            if path.read_text()!=text:
+                raise ValueError('A different behaviors.py exists. Review it before making changes.')
+            return dict(existing='behaviors.py',read_back=True)
+        return save(path,text)
+    if name.startswith('vyb_'):
+        command=[sys.executable,'-B',os.environ['VYB_READER'],name]
+        return json.loads(subprocess.check_output(command,text=True))
     if name=='list_files':
         return list(files())
     if name=='search':
